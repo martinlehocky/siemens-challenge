@@ -2116,21 +2116,14 @@ fn find_version_snapshot(clauses: &[Value], version_id: &str) -> Option<VersionS
 
         if let Some(history) = clause.get("history").and_then(Value::as_array) {
             for entry in history {
-                let entry_version_id =
-                    entry.get("version_id").and_then(Value::as_str).or_else(|| {
-                        entry
-                            .get("fields_snapshot")
-                            .and_then(|snapshot| snapshot.get("meta"))
-                            .and_then(|meta| meta.get("version_id"))
-                            .and_then(Value::as_str)
-                    });
-                if entry_version_id != Some(version_id) {
-                    continue;
-                }
                 let snapshot = entry
                     .get("fields_snapshot")
                     .cloned()
                     .unwrap_or_else(|| snapshot_clause_fields(clause));
+                let entry_version_id = history_entry_version_id(clause, entry, &snapshot);
+                if entry_version_id != version_id {
+                    continue;
+                }
                 return Some(VersionSnapshot {
                     clause_id: snapshot
                         .get("clause_id")
@@ -2148,7 +2141,7 @@ fn find_version_snapshot(clauses: &[Value], version_id: &str) -> Option<VersionS
                         .get("version")
                         .and_then(Value::as_u64)
                         .unwrap_or_else(|| meta_version(&snapshot)),
-                    version_id: version_id.to_string(),
+                    version_id: entry_version_id,
                     previous_version_id: entry
                         .get("previous_version_id")
                         .and_then(Value::as_str)
@@ -2175,6 +2168,44 @@ fn find_version_snapshot(clauses: &[Value], version_id: &str) -> Option<VersionS
         }
     }
     None
+}
+
+fn history_entry_version_id(clause: &Value, entry: &Value, snapshot: &Value) -> String {
+    if let Some(version_id) = entry.get("version_id").and_then(Value::as_str) {
+        return version_id.to_string();
+    }
+
+    let snapshot_version = snapshot
+        .get("meta")
+        .and_then(|meta| meta.get("version"))
+        .and_then(Value::as_u64);
+    let entry_version = entry
+        .get("version")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| snapshot_version.unwrap_or_else(|| meta_version(snapshot)));
+    let snapshot_version_id = snapshot
+        .get("meta")
+        .and_then(|meta| meta.get("version_id"))
+        .and_then(Value::as_str);
+    let current_version_id = meta_string(clause, "version_id");
+
+    if let Some(version_id) = snapshot_version_id {
+        if Some(version_id) != current_version_id.as_deref()
+            && snapshot_version == Some(entry_version)
+        {
+            return version_id.to_string();
+        }
+    }
+
+    synthetic_history_version_id(clause, entry_version)
+}
+
+fn synthetic_history_version_id(clause: &Value, version: u64) -> String {
+    let clause_id = clause
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    format!("{clause_id}:v{version}")
 }
 
 fn collect_version_diffs(from: &Value, to: &Value) -> Vec<VersionFieldDiff> {
@@ -2318,13 +2349,16 @@ fn build_version_explanation(
 
 pub fn extract_version_ids_from_text(text: &str) -> Vec<String> {
     let mut ids = Vec::new();
-    for raw in text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') {
-        let token = raw.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-');
-        if token.len() == 20
+    for raw in text.split_whitespace() {
+        let token = raw.trim_matches(|ch: char| {
+            !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_' && ch != ':'
+        });
+        let is_generated = token.len() == 20
             && token.starts_with("VER-")
-            && token[4..].chars().all(|ch| ch.is_ascii_hexdigit())
-            && !ids.iter().any(|id| id == token)
-        {
+            && token[4..].chars().all(|ch| ch.is_ascii_hexdigit());
+        let is_demo_or_synthetic =
+            token.contains(":v") && token.chars().any(|ch| ch.is_ascii_digit());
+        if (is_generated || is_demo_or_synthetic) && !ids.iter().any(|id| id == token) {
             ids.push(token.to_string());
         }
     }
@@ -3166,6 +3200,45 @@ mod tests {
             vec![
                 "VER-aaaaaaaaaaaaaaaa".to_string(),
                 "VER-bbbbbbbbbbbbbbbb".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn history_entry_uses_synthetic_id_when_snapshot_repeats_current_id() {
+        let clause = json!({
+            "clause_id": "globex-gmbh-playbook:NDA-08",
+            "name": "Other Liabilities",
+            "meta": { "version": 3, "version_id": "globex-gmbh-playbook:NDA-08:v3:demo" }
+        });
+        let entry = json!({
+            "version": 2,
+            "fields_snapshot": {
+                "clause_id": "globex-gmbh-playbook:NDA-08",
+                "name": "Other Liabilities",
+                "meta": { "version": 2, "version_id": "globex-gmbh-playbook:NDA-08:v3:demo" }
+            }
+        });
+
+        let snapshot = entry.get("fields_snapshot").unwrap();
+
+        assert_eq!(
+            history_entry_version_id(&clause, &entry, snapshot),
+            "globex-gmbh-playbook:NDA-08:v2".to_string()
+        );
+    }
+
+    #[test]
+    fn version_id_extraction_supports_demo_colon_ids() {
+        let ids = extract_version_ids_from_text(
+            "Explain globex-gmbh-playbook:NDA-08:v2 and globex-gmbh-playbook:NDA-08:v3:demo",
+        );
+
+        assert_eq!(
+            ids,
+            vec![
+                "globex-gmbh-playbook:NDA-08:v2".to_string(),
+                "globex-gmbh-playbook:NDA-08:v3:demo".to_string()
             ]
         );
     }

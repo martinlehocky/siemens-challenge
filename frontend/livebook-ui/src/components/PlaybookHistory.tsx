@@ -143,9 +143,7 @@ function buildHistoryItem(
   const date = formatTimestamp(entry.timestamp);
   const snapshot = snapshotForOverview(clause, entry.fields_snapshot);
   const snapshotMeta = getRecord(snapshot.meta);
-  const versionId =
-    entry.version_id ??
-    (typeof snapshotMeta?.version_id === "string" ? snapshotMeta.version_id : undefined);
+  const versionId = historyVersionId(clause, entry, snapshotMeta);
 
   return {
     sortTime: historySortTime(entry.timestamp),
@@ -160,7 +158,7 @@ function buildHistoryItem(
         entry.previous_version_id ??
         (typeof snapshotMeta?.previous_version_id === "string"
           ? snapshotMeta.previous_version_id
-          : undefined),
+          : syntheticPreviousHistoryVersionId(clause, entry.version)),
       date,
       timestampLabel: action === "restore" ? "Restored" : "Created",
       author: entry.approved_by ? `Approved by ${entry.approved_by}` : "Unknown approver",
@@ -171,6 +169,30 @@ function buildHistoryItem(
       snapshot,
     },
   };
+}
+
+function historyVersionId(
+  clause: Clause,
+  entry: ClauseHistory,
+  snapshotMeta: Record<string, unknown> | null
+) {
+  if (entry.version_id) return entry.version_id;
+  const snapshotVersionId =
+    typeof snapshotMeta?.version_id === "string" ? snapshotMeta.version_id : undefined;
+  const snapshotVersion =
+    typeof snapshotMeta?.version === "number" ? snapshotMeta.version : undefined;
+  if (
+    snapshotVersionId &&
+    snapshotVersionId !== clause.meta?.version_id &&
+    snapshotVersion === entry.version
+  ) {
+    return snapshotVersionId;
+  }
+  return `${clause.clause_id}:v${entry.version}`;
+}
+
+function syntheticPreviousHistoryVersionId(clause: Clause, version: number) {
+  return version > 1 ? `${clause.clause_id}:v${version - 1}` : undefined;
 }
 
 function buildCurrentHistoryItem(
@@ -198,7 +220,9 @@ function buildCurrentHistoryItem(
       version: `v${currentVersion}`,
       versionNumber: currentVersion,
       versionId: clause.meta?.version_id,
-      previousVersionId: clause.meta?.previous_version_id,
+      previousVersionId:
+        clause.meta?.previous_version_id ??
+        syntheticPreviousHistoryVersionId(clause, currentVersion),
       date: formatTimestamp(currentVersionMarker?.timestamp),
       timestampLabel: action === "restore" ? "Restored" : "Activated",
       author: approvedBy ? `Approved by ${approvedBy}` : "Current playbook version",

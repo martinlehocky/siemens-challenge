@@ -11,7 +11,7 @@ export interface VersionDiffRow {
   to: string;
 }
 
-const VERSION_ID_PATTERN = /\bVER-[a-fA-F0-9]{16}\b/g;
+const VERSION_ID_PATTERN = /\b(?:VER-[a-fA-F0-9]{16}|[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*:v\d+(?::[A-Za-z0-9_-]+)?)\b/g;
 
 export function extractVersionIds(text: string) {
   return Array.from(new Set(text.match(VERSION_ID_PATTERN) ?? []));

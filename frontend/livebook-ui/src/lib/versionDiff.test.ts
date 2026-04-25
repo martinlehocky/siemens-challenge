@@ -34,6 +34,17 @@ describe("versionDiff", () => {
     ).toEqual(["VER-aaaaaaaaaaaaaaaa", "VER-bbbbbbbbbbbbbbbb"]);
   });
 
+  it("extracts demo colon version IDs", () => {
+    expect(
+      extractVersionIds(
+        "Explain globex-gmbh-playbook:NDA-08:v2 and globex-gmbh-playbook:NDA-08:v3:demo"
+      )
+    ).toEqual([
+      "globex-gmbh-playbook:NDA-08:v2",
+      "globex-gmbh-playbook:NDA-08:v3:demo",
+    ]);
+  });
+
   it("builds rows only for changed tracked fields", () => {
     const rows = buildVersionDiffRows(
       { positions: { preferred: "Old position" }, red_line: "No" },

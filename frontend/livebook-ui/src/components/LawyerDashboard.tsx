@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const API_BASE = "/api/backend";
+const FORWARDING_ADDRESS = "learn@livebook.ai";
 
 type ClauseStatus = "ok" | "review pending" | "evolve suggestion" | "escalated";
 
@@ -54,11 +55,41 @@ interface EvolveSuggestion {
   confidence: "low" | "medium" | "high";
 }
 
+interface EmailQueueEntry {
+  id: string;
+  subject: string;
+  body?: string;
+  low_confidence?: boolean;
+  status: "pending_review" | "approved" | "rejected";
+  created_at: string;
+  extracted?: {
+    counterparty?: string;
+    clauses?: EmailExtractedClause[];
+  };
+}
+
+interface EmailExtractedClause {
+  clause_id: string;
+  outcome: "preferred" | "fallback_1" | "fallback_2" | "red_line_breached";
+  confidence?: "low" | "medium" | "high";
+  evidence?: string;
+  rationale?: string;
+  jurisdiction?: string;
+  amount?: string;
+  escalated?: boolean;
+}
+
 const STATUS_STYLES: Record<string, string> = {
   ok: "bg-emerald-50 text-emerald-700 border-emerald-200",
   "review pending": "bg-amber-50 text-amber-700 border-amber-200",
   "evolve suggestion": "bg-cyan-50 text-cyan-700 border-cyan-200",
   escalated: "bg-red-50 text-red-700 border-red-200",
+};
+
+const CONFIDENCE_STYLES: Record<string, string> = {
+  high: "bg-emerald-100 text-emerald-700",
+  medium: "bg-sky-100 text-sky-700",
+  low: "bg-amber-100 text-amber-700",
 };
 
 function textFromChange(change: Partial<Clause>) {
@@ -94,18 +125,23 @@ export default function LawyerDashboard() {
   const [evolve, setEvolve] = useState<EvolveSuggestion[]>([]);
   const [editDraft, setEditDraft] = useState<Partial<Clause>>({});
   const [evolveDraft, setEvolveDraft] = useState("");
+  const [emailQueue, setEmailQueue] = useState<EmailQueueEntry[]>([]);
+  const [emailBusyId, setEmailBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [jurisdictionFilter, setJurisdictionFilter] = useState("all");
   const [outcomeFilter, setOutcomeFilter] = useState("all");
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [clauseList, suggestions] = await Promise.all([
+      const [clauseList, suggestions, emailEntries] = await Promise.all([
         apiJson<Clause[]>("/playbook"),
         apiJson<EvolveSuggestion[]>("/evolve"),
+        apiJson<EmailQueueEntry[]>("/email/queue"),
       ]);
       setClauses(clauseList);
       setEvolve(suggestions);
+      setEmailQueue(emailEntries);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -241,6 +277,38 @@ export default function LawyerDashboard() {
     await refresh();
   }
 
+  async function approveEmailInsight(entryId: string) {
+    setEmailBusyId(entryId);
+    setNotice(null);
+    try {
+      await apiJson<EmailQueueEntry>(`/email/queue/${encodeURIComponent(entryId)}/approve`, {
+        method: "POST",
+      });
+      setNotice("Email insights added to negotiation history. Evolve refreshed.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEmailBusyId(null);
+    }
+  }
+
+  async function rejectEmailInsight(entryId: string) {
+    setEmailBusyId(entryId);
+    setNotice(null);
+    try {
+      await apiJson<EmailQueueEntry>(`/email/queue/${encodeURIComponent(entryId)}/reject`, {
+        method: "POST",
+      });
+      setNotice("Email insights rejected.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEmailBusyId(null);
+    }
+  }
+
   function updateDraftField(field: keyof Clause, value: string | boolean | string[]) {
     setEditDraft((prev) => ({ ...prev, [field]: value }));
   }
@@ -275,7 +343,35 @@ export default function LawyerDashboard() {
             </button>
           </div>
           {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
+          {notice && <p className="mt-3 text-xs text-emerald-700">{notice}</p>}
         </header>
+
+        <section className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Email Insights</h3>
+              <p className="mt-1 font-mono text-xs text-slate-500">{FORWARDING_ADDRESS}</p>
+            </div>
+            <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold text-slate-600">
+              {emailQueue.length}
+            </span>
+          </div>
+          <div className="mt-3 max-h-80 space-y-3 overflow-y-auto pr-1">
+            {emailQueue.length === 0 ? (
+              <p className="text-xs text-slate-500">No pending email insights.</p>
+            ) : (
+              emailQueue.map((entry) => (
+                <EmailInsightCard
+                  key={entry.id}
+                  entry={entry}
+                  busy={emailBusyId === entry.id}
+                  onApprove={() => approveEmailInsight(entry.id)}
+                  onReject={() => rejectEmailInsight(entry.id)}
+                />
+              ))
+            )}
+          </div>
+        </section>
 
         <div className="flex-1 overflow-y-auto">
           {clauses.map((clause) => {
@@ -555,5 +651,88 @@ export default function LawyerDashboard() {
         )}
       </section>
     </div>
+  );
+}
+
+function EmailInsightCard({
+  entry,
+  busy,
+  onApprove,
+  onReject,
+}: {
+  entry: EmailQueueEntry;
+  busy: boolean;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  const clauses = entry.extracted?.clauses ?? [];
+  const counterparty = entry.extracted?.counterparty || "Unknown counterparty";
+
+  return (
+    <article className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-900">{counterparty}</p>
+          <p className="mt-1 truncate text-slate-500">{entry.subject || entry.id}</p>
+        </div>
+        {entry.low_confidence ? (
+          <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 font-semibold text-amber-700">
+            Low
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-3 space-y-2">
+        {clauses.length === 0 ? (
+          <p className="rounded-md bg-slate-50 p-2 text-slate-500">No clause match found.</p>
+        ) : (
+          clauses.map((clause, index) => (
+            <div key={`${entry.id}-${clause.clause_id}-${index}`} className="rounded-md bg-slate-50 p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-semibold text-slate-700">{clause.clause_id}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-semibold ${
+                    CONFIDENCE_STYLES[clause.confidence ?? "low"]
+                  }`}
+                >
+                  {formatLabel(clause.confidence ?? "low")}
+                </span>
+                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-slate-600">
+                  {formatLabel(clause.outcome)}
+                </span>
+                {clause.escalated ? (
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">
+                    Escalated
+                  </span>
+                ) : null}
+              </div>
+              {clause.evidence ? (
+                <p className="mt-2 line-clamp-3 text-slate-600">{clause.evidence}</p>
+              ) : null}
+              {clause.rationale ? (
+                <p className="mt-1 line-clamp-2 text-slate-500">{clause.rationale}</p>
+              ) : null}
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="mt-3 flex gap-2">
+        <button
+          onClick={onApprove}
+          disabled={busy || clauses.length === 0}
+          className="flex-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? "Working" : "Approve"}
+        </button>
+        <button
+          onClick={onReject}
+          disabled={busy}
+          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Reject
+        </button>
+      </div>
+    </article>
   );
 }

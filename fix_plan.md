@@ -1,7 +1,19 @@
 # Fix Plan — Siemens Challenge
 
 ## NEXT:
-OpenSpec implementation complete. Chat escalation review implemented. Build/test green.
+OpenSpec implementation complete. Build/test green.
+
+Email forward feature is implemented in-app, but not yet production end-to-end.
+Remaining external setup:
+
+- [ ] Provision inbound email address (`learn@livebook.ai`) with Postmark, Mailgun, SendGrid Inbound Parse, or equivalent.
+- [ ] Point MX/DNS for the mailbox domain to the selected provider.
+- [ ] Expose backend over a public HTTPS URL and configure provider webhook to `POST /email/ingest`.
+- [ ] Map provider payload to Livebook JSON: `{ subject, body, thread }`.
+- [ ] Add webhook authentication/signature validation before accepting inbound email.
+- [ ] Move OpenAI key/model config to deployment secrets; remove any local demo secret from runtime setup.
+- [ ] Run an end-to-end smoke test: forward customer thread -> queue item appears -> lawyer approves -> negotiation history updates -> Evolve suggestion appears.
+- [ ] Decide whether skipped lawyer notification (`FR-05.6`) stays dashboard-only or needs Slack/email notification before demo.
 
 ## Priority 1 — Core Features
 
@@ -19,6 +31,8 @@ OpenSpec implementation complete. Chat escalation review implemented. Build/test
   refs: openspec/changes/chat-enhancements/tasks.md
 - [x] email-agent — OpenAI extraction + durable background processing loop
   refs: openspec/changes/email-agent/tasks.md
+- [x] email-derived-insights — forwarded email insights feed negotiation history and Evolve review
+  refs: openspec/changes/email-derived-insights/tasks.md
 
 ## Priority 2 — Secondary Features
 
@@ -39,3 +53,4 @@ OpenSpec implementation complete. Chat escalation review implemented. Build/test
 - [x] 2026-04-25 — Removed ReactFlow runtime dependency from Version History and restored frontend type-check
 - [x] 2026-04-25 — Added pure Rust PDF extraction fallback when `pdftotext` is unavailable
 - [x] 2026-04-25 — Frontend production build green
+- [x] 2026-04-26 — Email-derived insights implemented and verified (`cargo test`, `npm run lint`, `npm run build`)

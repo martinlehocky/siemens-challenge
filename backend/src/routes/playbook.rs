@@ -1,7 +1,7 @@
 use axum::{extract::Multipart, http::StatusCode};
 use chrono::Utc;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
 
@@ -131,6 +131,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
 
     let cleaned = clean_extracted_text(&extracted);
     let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
+    let previous_playbook = read_playbook_or_null().await?;
     let playbook_json_serialized = serde_json::to_string_pretty(&playbook_json).map_err(|err| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -146,6 +147,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             )
         })?;
     write_hashed_playbook(&playbook_json).await?;
+    write_playbook_change_history(&previous_playbook, &playbook_json, "post").await?;
 
     let _ = fs::remove_file(&pdf_path).await;
     let _ = fs::remove_file(&raw_txt_path).await;
@@ -247,26 +249,29 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
         ));
     }
 
-    if incoming_arr.iter().any(|entry| !entry.is_object()) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "patch array entries must be JSON objects".to_string(),
-        ));
+    let mut clause_index_by_id = build_clause_index_by_id(&current_arr)?;
+    validate_upsert_array_structure(&current_arr, &incoming_arr, &clause_index_by_id)?;
+
+    let previous = Value::Array(current_arr.clone());
+    let current_hash = hash_json_fnv1a(&previous);
+    let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
+    let mut changed_sections = Vec::new();
+
+    for incoming_entry in incoming_arr {
+        let clause_id = clause_id_from_entry(&incoming_entry)?.to_string();
+        if let Some(&idx) = clause_index_by_id.get(&clause_id) {
+            current_arr[idx] = incoming_entry;
+            changed_sections.push(format!("[{idx}]"));
+            continue;
+        }
+
+        current_arr.push(incoming_entry);
+        let idx = current_arr.len() - 1;
+        clause_index_by_id.insert(clause_id, idx);
+        changed_sections.push(format!("[{idx}]"));
     }
 
-    validate_append_array_structure(&current_arr, &incoming_arr)?;
-
-    let current_hash = hash_json_fnv1a(&Value::Array(current_arr.clone()));
-    let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
-    let start_idx = current_arr.len();
-    current_arr.extend(incoming_arr);
     let current = Value::Array(current_arr);
-    let changed_sections: Vec<String> = (start_idx..match &current {
-        Value::Array(arr) => arr.len(),
-        _ => start_idx,
-    })
-        .map(|idx| format!("[{idx}]"))
-        .collect();
 
     let merged_hash = hash_json_fnv1a(&current);
     let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
@@ -285,6 +290,7 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
             )
         })?;
     write_hashed_playbook(&current).await?;
+    write_playbook_change_history(&previous, &current, "patch").await?;
     append_patch_log(current_hash, incoming_hash, merged_hash, &changed_sections).await?;
 
     info!(
@@ -335,25 +341,173 @@ async fn append_patch_log(
     })
 }
 
-fn validate_append_array_structure(
-    current_arr: &[Value],
-    incoming_arr: &[Value],
+async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {
+    match fs::read_to_string("playbook/playbook.json").await {
+        Ok(content) => serde_json::from_str(&content).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("existing playbook JSON is invalid: {err}"),
+            )
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read playbook JSON file: {err}"),
+        )),
+    }
+}
+
+async fn write_playbook_change_history(
+    previous: &Value,
+    current: &Value,
+    operation: &str,
 ) -> Result<(), (StatusCode, String)> {
-    if current_arr.is_empty() {
+    let previous_hash = hash_json_fnv1a(previous);
+    let current_hash = hash_json_fnv1a(current);
+    if previous_hash == current_hash {
         return Ok(());
     }
 
-    let template = &current_arr[0];
-    for (idx, entry) in incoming_arr.iter().enumerate() {
-        if !json_structure_matches(template, entry) {
+    fs::create_dir_all(".playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to create .playbook directory: {err}"),
+        )
+    })?;
+
+    let previous_path = format!(".playbook/{previous_hash:016x}.json");
+    let current_path = format!(".playbook/{current_hash:016x}.json");
+
+    let previous_serialized = serde_json::to_string_pretty(previous).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize previous playbook history snapshot: {err}"),
+        )
+    })?;
+    let current_serialized = serde_json::to_string_pretty(current).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize current playbook history snapshot: {err}"),
+        )
+    })?;
+
+    fs::write(&previous_path, previous_serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write old playbook history snapshot: {err}"),
+            )
+        })?;
+
+    fs::write(&current_path, current_serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write new playbook history snapshot: {err}"),
+            )
+        })?;
+
+    fs::write(".playbook/CURRENT", format!("{current_hash:016x}\n"))
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to update .playbook/CURRENT: {err}"),
+            )
+        })?;
+
+    let mut history_log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(".playbook/history.log")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to open .playbook/history.log: {err}"),
+            )
+        })?;
+
+    let timestamp = Utc::now().to_rfc3339();
+    let line =
+        format!("[{timestamp}] op={operation} from={previous_hash:016x} to={current_hash:016x}\n");
+    history_log.write_all(line.as_bytes()).await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write .playbook/history.log: {err}"),
+        )
+    })
+}
+
+fn clause_id_from_entry(entry: &Value) -> Result<&str, (StatusCode, String)> {
+    entry
+        .as_object()
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "patch array entries must be JSON objects".to_string(),
+        ))?
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "patch array entries must include string field `clause_id`".to_string(),
+        ))
+}
+
+fn build_clause_index_by_id(
+    current_arr: &[Value],
+) -> Result<HashMap<String, usize>, (StatusCode, String)> {
+    let mut clause_index_by_id = HashMap::new();
+    for (idx, entry) in current_arr.iter().enumerate() {
+        let clause_id = clause_id_from_entry(entry)?;
+        if clause_index_by_id
+            .insert(clause_id.to_string(), idx)
+            .is_some()
+        {
             return Err((
                 StatusCode::BAD_REQUEST,
-                format!(
-                    "patch array entry at index {idx} does not match existing playbook entry structure"
-                ),
+                format!("existing playbook has duplicate clause_id `{clause_id}`"),
             ));
         }
     }
+    Ok(clause_index_by_id)
+}
+
+fn validate_upsert_array_structure(
+    current_arr: &[Value],
+    incoming_arr: &[Value],
+    clause_index_by_id: &HashMap<String, usize>,
+) -> Result<(), (StatusCode, String)> {
+    let mut seen_incoming_ids = HashSet::new();
+    let template = current_arr.first();
+
+    for (idx, entry) in incoming_arr.iter().enumerate() {
+        let clause_id = clause_id_from_entry(entry)?;
+        if !seen_incoming_ids.insert(clause_id.to_string()) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("duplicate clause_id `{clause_id}` in patch payload"),
+            ));
+        }
+
+        let reference = clause_index_by_id
+            .get(clause_id)
+            .and_then(|existing_idx| current_arr.get(*existing_idx))
+            .or(template);
+        if let Some(reference) = reference {
+            if !json_structure_matches(reference, entry) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "patch array entry at index {idx} does not match existing playbook entry structure"
+                    ),
+                ));
+            }
+        }
+    }
+
     Ok(())
 }
 

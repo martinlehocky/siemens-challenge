@@ -1,117 +1,124 @@
 "use client";
 
-import { useState } from "react";
-import { Handle, Position } from "@xyflow/react";
-
-interface HistoryNodeData {
+export interface HistoryNodeData {
+  id: string;
+  clauseId: string;
+  clauseName: string;
   version: string;
+  versionNumber: number;
+  versionId?: string;
+  previousVersionId?: string;
   date: string;
+  timestampLabel: string;
   author: string;
+  action: string;
   summary: string;
   isActive: boolean;
-  toHash: string;
+  isCurrent: boolean;
+  snapshot: Record<string, unknown>;
 }
 
 interface HistoryNodeProps {
   data: HistoryNodeData;
+  canRevert: boolean;
+  isReverting?: boolean;
+  onViewOverview: (data: HistoryNodeData) => void;
+  onRevert: (data: HistoryNodeData) => void;
 }
 
-export default function HistoryNode({ data }: HistoryNodeProps) {
-  const [isReverting, setIsReverting] = useState(false);
-  const [revertError, setRevertError] = useState("");
-
-  const handleRevert = async () => {
-    if (isReverting || data.isActive) return;
-    setIsReverting(true);
-    setRevertError("");
-
-    try {
-      const res = await fetch("/api/playbook/rollback", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ hash: data.toHash }),
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        setRevertError(text || `Rollback failed (${res.status})`);
-        return;
-      }
-
-      // Notify parent to refresh
-      window.dispatchEvent(new CustomEvent("playbook-rollback"));
-    } catch (err) {
-      setRevertError(err instanceof Error ? err.message : "Network error");
-    } finally {
-      setIsReverting(false);
+export default function HistoryNode({
+  data,
+  canRevert,
+  isReverting = false,
+  onViewOverview,
+  onRevert,
+}: HistoryNodeProps) {
+  const showActionBadge = data.action === "restore";
+  const openVersion = () => onViewOverview(data);
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openVersion();
     }
   };
 
   return (
     <div
-      className={`w-80 bg-white rounded-xl shadow-sm transition-all ${
+      role="button"
+      tabIndex={0}
+      onClick={openVersion}
+      onKeyDown={handleKeyDown}
+      aria-label={`View ${data.version} for ${data.clauseName}`}
+      className={`w-full cursor-pointer rounded-lg bg-white shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
         data.isActive
-          ? "border-2 border-siemens ring-2 ring-siemens/20 border-l-4 border-l-siemens"
+          ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
           : "border border-slate-200 border-l-4 border-l-slate-300"
       }`}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!bg-slate-300 !w-2 !h-2"
-      />
-
       <div className="p-5">
-        {/* Header: Version Badge + Active Indicator */}
-        <div className="flex items-center justify-between mb-2">
-          <span className="bg-siemens-pale text-siemens-dark font-mono font-bold text-xs px-2.5 py-1 rounded">
-            {data.version}
-          </span>
-          {data.isActive && (
+        <div className="mb-2 flex items-center justify-between">
+          <div className="flex flex-col gap-1">
+            <span className="w-fit rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
+              {data.version}
+            </span>
+            {data.versionId && (
+              <span className="font-mono text-[11px] font-semibold text-slate-500">
+                {data.versionId}
+              </span>
+            )}
+          </div>
+          {showActionBadge && (
             <span className="flex items-center gap-1 text-xs font-medium text-siemens">
               <i className="ri-checkbox-circle-fill"></i>
-              Active
+              restore
             </span>
           )}
         </div>
 
-        {/* Date & Author */}
-        <p className="text-xs text-slate-500 mb-3">
-          {data.date} • {data.author}
+        <p className="mb-1 text-sm font-semibold text-slate-900">
+          {data.clauseName}
+        </p>
+        <p className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
+          <i className="ri-time-line"></i>
+          {data.timestampLabel}: {data.date}
+        </p>
+        <p className="mb-3 text-xs text-slate-500">
+          {data.author}
         </p>
 
-        {/* Change Summary */}
-        <p className="text-sm text-slate-700 leading-relaxed mb-4">
+        <p className="mb-4 text-sm leading-relaxed text-slate-700">
           {data.summary}
         </p>
 
-        {/* Revert Button */}
-        {!data.isActive && (
-          <div className="space-y-2">
-            <button
-              onClick={handleRevert}
-              disabled={isReverting}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-siemens transition-colors disabled:opacity-50"
-            >
-              {isReverting ? (
-                <div className="w-3 h-3 border-2 border-slate-300 border-t-siemens rounded-full animate-spin"></div>
-              ) : (
-                <i className="ri-arrow-go-back-line"></i>
-              )}
-              {isReverting ? "Reverting..." : "Revert to this version"}
-            </button>
-            {revertError && (
-              <p className="text-xs text-red-600">{revertError}</p>
-            )}
-          </div>
-        )}
-      </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              openVersion();
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens"
+          >
+            <i className="ri-file-list-3-line"></i>
+            View version
+          </button>
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!bg-slate-300 !w-2 !h-2"
-      />
+          {canRevert && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRevert(data);
+              }}
+              disabled={isReverting}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <i className={isReverting ? "ri-loader-4-line animate-spin" : "ri-arrow-go-back-line"}></i>
+              {isReverting ? "Restoring..." : "Restore this version"}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -27,3 +27,33 @@ body {
   color: var(--foreground);
   font-family: var(--font-body);
 }
+
+.review-slide-next {
+  animation: review-slide-next 220ms ease-out;
+}
+
+.review-slide-prev {
+  animation: review-slide-prev 220ms ease-out;
+}
+
+@keyframes review-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes review-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}

@@ -1,9 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useCallback, useContext, useState } from "react";
 
 type UserRole = "business" | "lawyer" | null;
-type View = "chat" | "history" | "playbook" | "versionHistory";
+type View = "chat" | "history" | "playbook" | "versionHistory" | "review" | "tabularReview";
 
 export interface PastQuery {
   id: string;
@@ -26,6 +26,7 @@ export interface EscalationTicket {
 interface AuthContextType {
   userRole: UserRole;
   currentView: View;
+  selectedPlaybookClauseRef: string | null;
   signIn: (role: Exclude<UserRole, null>) => void;
   signOut: () => void;
   setView: (view: View) => void;
@@ -38,6 +39,8 @@ interface AuthContextType {
   approveEscalation: (id: string) => void;
   rejectEscalation: (id: string) => void;
   linkEscalationToClause: (id: string, clauseId: string) => void;
+  openPlaybookClause: (clauseRef: string) => void;
+  clearPlaybookClauseSelection: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -47,6 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [currentView, setCurrentView] = useState<View>("chat");
   const [queries, setQueries] = useState<PastQuery[]>([]);
   const [escalations, setEscalations] = useState<EscalationTicket[]>([]);
+  const [selectedPlaybookClauseRef, setSelectedPlaybookClauseRef] = useState<string | null>(null);
 
   const signIn = useCallback((role: Exclude<UserRole, null>) => {
     setUserRole(role);
@@ -56,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(() => {
     setUserRole(null);
     setCurrentView("chat");
+    setSelectedPlaybookClauseRef(null);
   }, []);
 
   const setView = useCallback((view: View) => {
@@ -79,13 +84,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateQueryStatus = useCallback((queryId: string, status: PastQuery["status"]) => {
     setQueries((prev) =>
-      prev.map((q) => (q.id === queryId ? { ...q, status } : q))
+      prev.map((query) => (query.id === queryId ? { ...query, status } : query))
     );
   }, []);
 
   const linkQueryToEscalation = useCallback((queryId: string, escalationId: string) => {
     setQueries((prev) =>
-      prev.map((q) => (q.id === queryId ? { ...q, escalationId } : q))
+      prev.map((query) => (query.id === queryId ? { ...query, escalationId } : query))
     );
   }, []);
 
@@ -106,32 +111,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const linkEscalationToClause = useCallback((id: string, clauseId: string) => {
     setEscalations((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, relatedClauseId: clauseId } : t))
+      prev.map((ticket) => (ticket.id === id ? { ...ticket, relatedClauseId: clauseId } : ticket))
     );
   }, []);
 
   const approveEscalation = useCallback((id: string) => {
     setEscalations((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: "approved" as const } : t))
+      prev.map((ticket) => (ticket.id === id ? { ...ticket, status: "approved" as const } : ticket))
     );
-    // Also update linked query status
     setQueries((prev) =>
-      prev.map((q) => (q.escalationId === id ? { ...q, status: "approved" as const } : q))
+      prev.map((query) =>
+        query.escalationId === id ? { ...query, status: "approved" as const } : query
+      )
     );
   }, []);
 
   const rejectEscalation = useCallback((id: string) => {
     setEscalations((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: "rejected" as const } : t))
+      prev.map((ticket) => (ticket.id === id ? { ...ticket, status: "rejected" as const } : ticket))
     );
-    // Also update linked query status
     setQueries((prev) =>
-      prev.map((q) => (q.escalationId === id ? { ...q, status: "rejected" as const } : q))
+      prev.map((query) =>
+        query.escalationId === id ? { ...query, status: "rejected" as const } : query
+      )
     );
   }, []);
 
+  const openPlaybookClause = useCallback((clauseRef: string) => {
+    setSelectedPlaybookClauseRef(clauseRef);
+    setCurrentView("playbook");
+  }, []);
+
+  const clearPlaybookClauseSelection = useCallback(() => {
+    setSelectedPlaybookClauseRef(null);
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ userRole, currentView, signIn, signOut, setView, queries, addQuery, updateQueryStatus, linkQueryToEscalation, escalations, addEscalation, approveEscalation, rejectEscalation, linkEscalationToClause }}>
+    <AuthContext.Provider
+      value={{
+        userRole,
+        currentView,
+        selectedPlaybookClauseRef,
+        signIn,
+        signOut,
+        setView,
+        queries,
+        addQuery,
+        updateQueryStatus,
+        linkQueryToEscalation,
+        escalations,
+        addEscalation,
+        approveEscalation,
+        rejectEscalation,
+        linkEscalationToClause,
+        openPlaybookClause,
+        clearPlaybookClauseSelection,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

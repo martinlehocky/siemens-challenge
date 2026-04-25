@@ -1,691 +1,559 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useAuth } from "../app/context/AuthContext";
-import FormattedText from "./FormattedText";
-import AIGeneratePromptModal from "./AIGeneratePromptModal";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-interface PlaybookRule {
+const API_BASE = "/api/backend";
+
+type ClauseStatus = "ok" | "review pending" | "evolve suggestion" | "escalated";
+
+interface Clause {
   clause_id: string;
   name: string;
-  positions: {
-    preferred: string;
-    fallback_1: string;
-    fallback_2?: string;
-  };
-  red_line: string;
-  escalation_trigger: string;
-  meta: {
-    approved_by: string;
-    pending_evolve: boolean;
-    version: number;
+  positions?: Record<string, string>;
+  red_line?: string;
+  escalation_trigger?: string;
+  always_escalate?: boolean;
+  keywords?: string[];
+  negotiation_history?: NegotiationHistory[];
+  history?: ClauseHistory[];
+  low_confidence?: boolean;
+  status?: ClauseStatus;
+  raw_source_segment?: string;
+  meta?: {
+    version?: number;
+    approved_by?: string;
+    review_status?: "pending" | "approved";
+    pending_evolve?: boolean;
   };
 }
 
-type ApproveMode = "select" | "create" | null;
+interface NegotiationHistory {
+  contract_id?: string;
+  counterparty?: string;
+  outcome?: string;
+  jurisdiction?: string;
+  amount?: string;
+  escalated?: boolean;
+  date?: string;
+}
+
+interface ClauseHistory {
+  version: number;
+  approved_by: string;
+  timestamp: string;
+  action: "edit" | "restore";
+  fields_snapshot: Partial<Clause>;
+}
+
+interface EvolveSuggestion {
+  id: string;
+  clause_id: string;
+  pattern_description: string;
+  supporting_contracts: string[];
+  proposed_change: Partial<Clause>;
+  confidence: "low" | "medium" | "high";
+}
+
+const STATUS_STYLES: Record<string, string> = {
+  ok: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  "review pending": "bg-amber-50 text-amber-700 border-amber-200",
+  "evolve suggestion": "bg-cyan-50 text-cyan-700 border-cyan-200",
+  escalated: "bg-red-50 text-red-700 border-red-200",
+};
+
+function textFromChange(change: Partial<Clause>) {
+  if (change.positions?.preferred) return change.positions.preferred;
+  if (change.red_line) return change.red_line;
+  return JSON.stringify(change, null, 2);
+}
+
+function formatLabel(value: string) {
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+  return response.json();
+}
 
 export default function LawyerDashboard() {
-  const { escalations, approveEscalation, rejectEscalation, linkEscalationToClause } = useAuth();
-  const [playbookRules, setPlaybookRules] = useState<PlaybookRule[]>([]);
-  const [loadingRuleId, setLoadingRuleId] = useState<string | null>(null);
-  const [generatingRuleId, setGeneratingRuleId] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<{
-    id: string;
-    text: string;
-    type: "success" | "error";
-  } | null>(null);
-  const [approveModes, setApproveModes] = useState<Record<string, ApproveMode>>({});
-  const [selectedClauseIds, setSelectedClauseIds] = useState<Record<string, string>>({});
-  const [newRuleForms, setNewRuleForms] = useState<Record<string, any>>({});
-  const [aiModalOpen, setAiModalOpen] = useState(false);
-  const [aiModalTicketId, setAiModalTicketId] = useState<string | null>(null);
-  const [aiModalDefaultPrompt, setAiModalDefaultPrompt] = useState("");
-  const [aiModalClauseId, setAiModalClauseId] = useState("");
+  const [clauses, setClauses] = useState<Clause[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedClause, setSelectedClause] = useState<Clause | null>(null);
+  const [evolve, setEvolve] = useState<EvolveSuggestion[]>([]);
+  const [editDraft, setEditDraft] = useState<Partial<Clause>>({});
+  const [evolveDraft, setEvolveDraft] = useState("");
+  const [jurisdictionFilter, setJurisdictionFilter] = useState("all");
+  const [outcomeFilter, setOutcomeFilter] = useState("all");
+  const [error, setError] = useState<string | null>(null);
 
-  const loadPlaybook = async () => {
+  const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/playbook");
-      if (res.ok) {
-        const data = await res.json();
-        setPlaybookRules(Array.isArray(data) ? data : []);
-      }
-    } catch {
-      // ignore
+      const [clauseList, suggestions] = await Promise.all([
+        apiJson<Clause[]>("/playbook"),
+        apiJson<EvolveSuggestion[]>("/evolve"),
+      ]);
+      setClauses(clauseList);
+      setEvolve(suggestions);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
-  };
-
-  useEffect(() => {
-    loadPlaybook();
   }, []);
 
-  const findRule = (clauseId?: string) => {
-    if (!clauseId) return undefined;
-    return playbookRules.find((r) => r.clause_id === clauseId);
-  };
+  const loadClause = useCallback(async (clauseId: string) => {
+    const clause = await apiJson<Clause>(`/playbook/${encodeURIComponent(clauseId)}`);
+    const history = await apiJson<ClauseHistory[]>(`/playbook/${encodeURIComponent(clauseId)}/history`);
+    setSelectedId(clauseId);
+    setSelectedClause({ ...clause, history });
+    setEditDraft({
+      name: clause.name ?? "",
+      positions: {
+        preferred: clause.positions?.preferred ?? "",
+        fallback_1: clause.positions?.fallback_1 ?? "",
+        fallback_2: clause.positions?.fallback_2 ?? "",
+      },
+      red_line: clause.red_line ?? "",
+      escalation_trigger: clause.escalation_trigger ?? "",
+      always_escalate: Boolean(clause.always_escalate),
+      keywords: clause.keywords ?? [],
+    });
+  }, []);
 
-  const getNextClauseId = () => {
-    const nums = playbookRules
-      .map((r) => {
-        const m = r.clause_id.match(/clause_(\d+)(?:_(\d+))?/);
-        if (!m) return 0;
-        return parseInt(m[1]) * 100 + (m[2] ? parseInt(m[2]) : 0);
-      })
-      .filter((n) => !isNaN(n));
-    const max = nums.length > 0 ? Math.max(...nums) : 0;
-    const next = Math.floor(max / 100) + 1;
-    return `clause_${next}`;
-  };
+  useEffect(() => {
+    const initial = window.setTimeout(() => {
+      void refresh();
+    }, 0);
+    const interval = window.setInterval(refresh, 30_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(interval);
+    };
+  }, [refresh]);
 
-  const openAiModal = (ticketId: string) => {
-    const ticket = escalations.find((t) => t.id === ticketId);
-    if (!ticket) return;
-    const clauseId = newRuleForms[ticketId]?.clause_id || getNextClauseId();
-    const defaultPrompt = `Based on the escalation:\n\nQuestion: ${ticket.question}\n\nAI Response: ${ticket.aiResponse}\n\nGenerate a new playbook rule with clause_id "${clauseId}".`;
-    setAiModalTicketId(ticketId);
-    setAiModalClauseId(clauseId);
-    setAiModalDefaultPrompt(defaultPrompt);
-    setAiModalOpen(true);
-  };
+  useEffect(() => {
+    if (selectedId) {
+      const timeout = window.setTimeout(() => {
+        loadClause(selectedId).catch((err) =>
+          setError(err instanceof Error ? err.message : String(err))
+        );
+      }, 0);
+      return () => window.clearTimeout(timeout);
+    }
+  }, [clauses, loadClause, selectedId]);
 
-  const handleAiGenerated = (data: any) => {
-    if (!aiModalTicketId) return;
-    setNewRuleForms((prev) => ({
+  const selectedSuggestion = useMemo(
+    () => evolve.find((item) => item.clause_id === selectedClause?.clause_id),
+    [evolve, selectedClause?.clause_id]
+  );
+
+  useEffect(() => {
+    if (selectedSuggestion) {
+      const timeout = window.setTimeout(() => {
+        setEvolveDraft(textFromChange(selectedSuggestion.proposed_change));
+      }, 0);
+      return () => window.clearTimeout(timeout);
+    }
+  }, [selectedSuggestion]);
+
+  const filteredNegotiations = useMemo(() => {
+    const rows = selectedClause?.negotiation_history ?? [];
+    return rows.filter((row) => {
+      const jurisdictionOk =
+        jurisdictionFilter === "all" || row.jurisdiction === jurisdictionFilter;
+      const outcomeOk = outcomeFilter === "all" || row.outcome === outcomeFilter;
+      return jurisdictionOk && outcomeOk;
+    });
+  }, [jurisdictionFilter, outcomeFilter, selectedClause?.negotiation_history]);
+
+  const jurisdictions = useMemo(() => {
+    const values = new Set(
+      (selectedClause?.negotiation_history ?? [])
+        .map((row) => row.jurisdiction)
+        .filter(Boolean)
+    );
+    return Array.from(values);
+  }, [selectedClause?.negotiation_history]);
+
+  async function saveDraft() {
+    if (!selectedClause) return;
+    await apiJson<Clause>(`/playbook/${encodeURIComponent(selectedClause.clause_id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(editDraft),
+    });
+    await refresh();
+  }
+
+  async function approveClause() {
+    if (!selectedClause) return;
+    await apiJson<Clause>(`/playbook/${encodeURIComponent(selectedClause.clause_id)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved_by: "lawyer" }),
+    });
+    await refresh();
+  }
+
+  async function restoreVersion(version: number) {
+    if (!selectedClause) return;
+    await apiJson<Clause>(
+      `/playbook/${encodeURIComponent(selectedClause.clause_id)}/restore/${version}`,
+      { method: "POST" }
+    );
+    await refresh();
+  }
+
+  async function approveEvolve(suggestion: EvolveSuggestion) {
+    try {
+      const proposed_change = suggestion.proposed_change.positions?.preferred
+        ? { positions: { preferred: evolveDraft } }
+        : suggestion.proposed_change.red_line
+          ? { red_line: evolveDraft }
+          : suggestion.proposed_change;
+      await apiJson<Clause>(`/evolve/${suggestion.id}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ proposed_change }),
+      });
+      await refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message.includes("modified")
+          ? "Clause was modified - please review again"
+          : String(err)
+      );
+    }
+  }
+
+  async function rejectEvolve(suggestionId: string) {
+    await apiJson<EvolveSuggestion>(`/evolve/${suggestionId}/reject`, {
+      method: "POST",
+    });
+    await refresh();
+  }
+
+  function updateDraftField(field: keyof Clause, value: string | boolean | string[]) {
+    setEditDraft((prev) => ({ ...prev, [field]: value }));
+  }
+
+  function updatePositionField(field: "preferred" | "fallback_1" | "fallback_2", value: string) {
+    setEditDraft((prev) => ({
       ...prev,
-      [aiModalTicketId]: {
-        clause_id: data.clause_id || aiModalClauseId,
-        name: data.name || "",
-        positions: {
-          preferred: data.positions?.preferred || "",
-          fallback_1: data.positions?.fallback_1 || "",
-          fallback_2: data.positions?.fallback_2 || "",
-        },
-        red_line: data.red_line || "",
-        escalation_trigger: data.escalation_trigger || "",
+      positions: {
+        preferred: prev.positions?.preferred ?? "",
+        fallback_1: prev.positions?.fallback_1 ?? "",
+        fallback_2: prev.positions?.fallback_2 ?? "",
+        [field]: value,
       },
     }));
-    setActionMessage({
-      id: aiModalTicketId,
-      text: "Rule auto-generated! Review and edit before approving.",
-      type: "success",
-    });
-    setTimeout(() => setActionMessage((prev) => (prev?.id === aiModalTicketId ? null : prev)), 5000);
-  };
-
-  const handleApprove = async (ticketId: string) => {
-    const ticket = escalations.find((t) => t.id === ticketId);
-    if (!ticket) return;
-
-    setLoadingRuleId(ticketId);
-    setActionMessage(null);
-
-    try {
-      let targetClauseId = ticket.relatedClauseId;
-      let rulePayload: PlaybookRule | undefined;
-
-      const mode = approveModes[ticketId];
-
-      if (mode === "select") {
-        targetClauseId = selectedClauseIds[ticketId];
-        if (!targetClauseId) {
-          setActionMessage({ id: ticketId, text: "Please select a playbook rule first.", type: "error" });
-          return;
-        }
-        const existing = findRule(targetClauseId);
-        if (existing) {
-          rulePayload = {
-            ...existing,
-            meta: { ...existing.meta, approved_by: "Legal Counsel", pending_evolve: false },
-          };
-        }
-      } else if (mode === "create") {
-        const form = newRuleForms[ticketId];
-        if (!form?.name || !form?.positions?.preferred || !form?.red_line) {
-          setActionMessage({ id: ticketId, text: "Please fill in rule name, preferred position, and red line.", type: "error" });
-          return;
-        }
-        targetClauseId = form.clause_id || getNextClauseId();
-        const newClauseId = targetClauseId!;
-        rulePayload = {
-          clause_id: newClauseId,
-          name: form.name,
-          positions: {
-            preferred: form.positions.preferred,
-            fallback_1: form.positions.fallback_1 || "",
-            fallback_2: form.positions.fallback_2,
-          },
-          red_line: form.red_line,
-          escalation_trigger: form.escalation_trigger || "",
-          meta: {
-            approved_by: "Legal Counsel",
-            pending_evolve: false,
-            version: 1,
-          },
-        };
-      } else {
-        // Default mode: use relatedClauseId if present
-        if (targetClauseId) {
-          const existing = findRule(targetClauseId);
-          if (existing) {
-            rulePayload = {
-              ...existing,
-              meta: { ...existing.meta, approved_by: "Legal Counsel", pending_evolve: false },
-            };
-          } else {
-            // Linked clause doesn't exist → require explicit action
-            setActionMessage({
-              id: ticketId,
-              text: "Linked playbook rule not found. Select an existing rule or create a new one.",
-              type: "error",
-            });
-            setApproveModes((prev) => ({ ...prev, [ticketId]: "select" }));
-            return;
-          }
-        } else {
-          // No linked clause → require explicit action
-          setActionMessage({
-            id: ticketId,
-            text: "No playbook rule linked. Select an existing rule or create a new one.",
-            type: "error",
-          });
-          setApproveModes((prev) => ({ ...prev, [ticketId]: "select" }));
-          return;
-        }
-      }
-
-      // PATCH the playbook
-      if (rulePayload) {
-        const res = await fetch("/api/playbook", {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify([rulePayload]),
-        });
-
-        if (!res.ok) {
-          const text = await res.text();
-          setActionMessage({
-            id: ticketId,
-            text: `Playbook update failed: ${text}`,
-            type: "error",
-          });
-          return;
-        }
-
-        // If we selected an existing rule, update the escalation's relatedClauseId
-        if (mode === "select" && targetClauseId && targetClauseId !== ticket.relatedClauseId) {
-          linkEscalationToClause(ticketId, targetClauseId);
-        }
-      }
-
-      // Mark ticket as approved (this also updates linked query to "approved")
-      approveEscalation(ticketId);
-
-      // Refresh playbook rules
-      await loadPlaybook();
-
-      // Refresh version history
-      window.dispatchEvent(new CustomEvent("playbook-rollback"));
-
-      // Clear mode
-      setApproveModes((prev) => ({ ...prev, [ticketId]: null }));
-
-      setActionMessage({
-        id: ticketId,
-        text: mode === "create"
-          ? `Ticket approved and new rule ${targetClauseId} added to playbook.`
-          : `Ticket approved and playbook rule updated.`,
-        type: "success",
-      });
-    } catch (err) {
-      setActionMessage({
-        id: ticketId,
-        text: "Approval failed. Please try again.",
-        type: "error",
-      });
-    } finally {
-      setLoadingRuleId(null);
-      setTimeout(() => setActionMessage((prev) => (prev?.id === ticketId ? null : prev)), 5000);
-    }
-  };
-
-  const handleReject = (ticketId: string) => {
-    rejectEscalation(ticketId);
-    setActionMessage({
-      id: ticketId,
-      text: "Ticket rejected.",
-      type: "error",
-    });
-    setTimeout(() => setActionMessage(null), 4000);
-  };
-
-  const pendingCount = escalations.filter((t) => t.status === "pending").length;
+  }
 
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            Pending Approvals
-          </h2>
-          <p className="text-sm text-slate-500">
-            Review and approve AI-suggested playbook rule updates
-          </p>
-        </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 text-sm font-medium border border-amber-200">
-          <i className="ri-time-line"></i>
-          {pendingCount} Pending
-        </div>
-      </header>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="max-w-5xl mx-auto space-y-6">
-          {escalations.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-96 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-4">
-                <i className="ri-check-double-line text-3xl text-slate-400"></i>
-              </div>
-              <h3 className="text-xl font-semibold text-slate-900 mb-2">
-                All caught up!
-              </h3>
-              <p className="text-slate-500">
-                No pending approvals at the moment.
-              </p>
+    <div className="flex h-screen bg-slate-50 text-slate-900">
+      <section className="w-[420px] border-r border-slate-200 bg-white flex flex-col">
+        <header className="px-5 py-4 border-b border-slate-200">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Lawyer Dashboard</h2>
+              <p className="text-sm text-slate-500">Clauses, review, evolve, history</p>
             </div>
-          )}
+            <button
+              onClick={refresh}
+              className="w-10 h-10 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+              title="Refresh"
+            >
+              <i className="ri-refresh-line" />
+            </button>
+          </div>
+          {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
+        </header>
 
-          {escalations.map((ticket) => {
-            const relatedRule = findRule(ticket.relatedClauseId);
-            const isActioning = loadingRuleId === ticket.id;
-            const mode = approveModes[ticket.id];
-
+        <div className="flex-1 overflow-y-auto">
+          {clauses.map((clause) => {
+            const status = clause.status ?? "ok";
+            const lastHistory = clause.negotiation_history?.at(-1);
             return (
-              <div
-                key={ticket.id}
-                className={`bg-white rounded-xl border shadow-sm overflow-hidden ${
-                  ticket.status === "pending"
-                    ? "border-slate-200"
-                    : ticket.status === "approved"
-                    ? "border-green-200"
-                    : "border-red-200"
+              <button
+                key={clause.clause_id}
+                onClick={() => loadClause(clause.clause_id)}
+                className={`w-full text-left px-5 py-4 border-b border-slate-100 hover:bg-slate-50 ${
+                  selectedId === clause.clause_id ? "bg-siemens-pale/50" : ""
                 }`}
               >
-                {/* Ticket Header */}
-                <div className="px-6 py-4 border-b border-slate-100 flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-2">
-                      <span className="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                        {ticket.id}
-                      </span>
-                      <span className="text-xs text-slate-400">{ticket.date}</span>
-                      {ticket.status === "approved" && (
-                        <span className="text-xs font-medium text-green-700 bg-green-50 px-2 py-1 rounded-full border border-green-200">
-                          Approved
-                        </span>
-                      )}
-                      {ticket.status === "rejected" && (
-                        <span className="text-xs font-medium text-red-700 bg-red-50 px-2 py-1 rounded-full border border-red-200">
-                          Rejected
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="text-base font-semibold text-slate-900 leading-snug">
-                      {ticket.question}
-                    </h3>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{clause.name}</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {clause.positions?.preferred ?? "No preferred position"}
+                    </p>
                   </div>
-                </div>
-
-                {/* AI Response */}
-                <div className="px-6 py-4 bg-slate-50/50">
-                  <div className="flex items-center gap-2 mb-3">
-                    <i className="ri-sparkling-line text-siemens"></i>
-                    <span className="text-sm font-semibold text-slate-700">
-                      AI Response
-                    </span>
-                  </div>
-                  <div className="bg-white rounded-lg border border-slate-200 p-4">
-                    <FormattedText text={ticket.aiResponse} />
-                  </div>
-                </div>
-
-                {/* Related Playbook Rule */}
-                {relatedRule && (
-                  <div className="px-6 py-4 border-t border-slate-100">
-                    <div className="flex items-center gap-2 mb-3">
-                      <i className="ri-book-open-line text-siemens"></i>
-                      <span className="text-sm font-semibold text-slate-700">
-                        Related Playbook Rule
-                      </span>
-                      <span className="text-xs font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                        {relatedRule.clause_id}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div className="bg-white rounded-lg border border-slate-200 p-4">
-                        <div className="flex items-center gap-2 mb-2">
-                          <div className="w-2 h-2 rounded-full bg-siemens"></div>
-                          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                            Standard Position
-                          </span>
-                        </div>
-                        <p className="text-sm text-slate-800 leading-relaxed">
-                          {relatedRule.positions.preferred}
-                        </p>
-                      </div>
-
-                      <div className="bg-white rounded-lg border border-slate-200 p-4">
-                        <div className="flex items-center gap-2 mb-2">
-                          <div className="w-2 h-2 rounded-full bg-amber-500"></div>
-                          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                            Fallback
-                          </span>
-                        </div>
-                        <p className="text-sm text-slate-800 leading-relaxed">
-                          {relatedRule.positions.fallback_1}
-                        </p>
-                      </div>
-
-                      <div className="bg-white rounded-lg border border-slate-200 p-4">
-                        <div className="flex items-center gap-2 mb-2">
-                          <div className="w-2 h-2 rounded-full bg-red-500"></div>
-                          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                            Red Line
-                          </span>
-                        </div>
-                        <p className="text-sm text-slate-800 leading-relaxed">
-                          {relatedRule.red_line}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-                      <span className="flex items-center gap-1">
-                        <i className="ri-git-commit-line"></i>
-                        Version {relatedRule.meta.version}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <i className="ri-user-line"></i>
-                        Approved by: {relatedRule.meta.approved_by || "—"}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <i className="ri-flashlight-line"></i>
-                        Pending evolve: {relatedRule.meta.pending_evolve ? "Yes" : "No"}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Rule Selection / Creation UI */}
-                {ticket.status === "pending" && mode && (
-                  <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-                    {mode === "select" && (
-                      <div className="space-y-3">
-                        <label className="text-sm font-semibold text-slate-700">
-                          Select an existing playbook rule to link:
-                        </label>
-                        <select
-                          value={selectedClauseIds[ticket.id] || ""}
-                          onChange={(e) =>
-                            setSelectedClauseIds((prev) => ({
-                              ...prev,
-                              [ticket.id]: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        >
-                          <option value="">-- Choose a rule --</option>
-                          {playbookRules.map((rule) => (
-                            <option key={rule.clause_id} value={rule.clause_id}>
-                              {rule.clause_id}: {rule.name}
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "create" }))}
-                            className="text-xs text-siemens hover:underline"
-                          >
-                            + Or create a new rule instead
-                          </button>
-                          <button
-                            onClick={() => {
-                              setApproveModes((prev) => ({ ...prev, [ticket.id]: null }));
-                              setSelectedClauseIds((prev) => {
-                                const copy = { ...prev };
-                                delete copy[ticket.id];
-                                return copy;
-                              });
-                            }}
-                            className="text-xs text-slate-400 hover:text-slate-600"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {mode === "create" && (
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <label className="text-sm font-semibold text-slate-700">
-                            Create a new playbook rule:
-                          </label>
-                          <button
-                            onClick={() => openAiModal(ticket.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-siemens-pale text-siemens-dark text-xs font-medium hover:bg-siemens/10 transition-colors"
-                          >
-                            <i className="ri-sparkling-line"></i>
-                            Auto-generate with AI
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <input
-                            type="text"
-                            placeholder="Clause ID (auto-generated if empty)"
-                            value={newRuleForms[ticket.id]?.clause_id || ""}
-                            onChange={(e) =>
-                              setNewRuleForms((prev) => ({
-                                ...prev,
-                                [ticket.id]: { ...prev[ticket.id], clause_id: e.target.value },
-                              }))
-                            }
-                            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Rule name *"
-                            value={newRuleForms[ticket.id]?.name || ""}
-                            onChange={(e) =>
-                              setNewRuleForms((prev) => ({
-                                ...prev,
-                                [ticket.id]: { ...prev[ticket.id], name: e.target.value },
-                              }))
-                            }
-                            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                          />
-                        </div>
-                        <textarea
-                          placeholder="Preferred position *"
-                          value={newRuleForms[ticket.id]?.positions?.preferred || ""}
-                          onChange={(e) =>
-                            setNewRuleForms((prev) => ({
-                              ...prev,
-                              [ticket.id]: {
-                                ...prev[ticket.id],
-                                positions: { ...prev[ticket.id]?.positions, preferred: e.target.value },
-                              },
-                            }))
-                          }
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        />
-                        <textarea
-                          placeholder="Fallback position"
-                          value={newRuleForms[ticket.id]?.positions?.fallback_1 || ""}
-                          onChange={(e) =>
-                            setNewRuleForms((prev) => ({
-                              ...prev,
-                              [ticket.id]: {
-                                ...prev[ticket.id],
-                                positions: { ...prev[ticket.id]?.positions, fallback_1: e.target.value },
-                              },
-                            }))
-                          }
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        />
-                        <textarea
-                          placeholder="Fallback 2 (optional)"
-                          value={newRuleForms[ticket.id]?.positions?.fallback_2 || ""}
-                          onChange={(e) =>
-                            setNewRuleForms((prev) => ({
-                              ...prev,
-                              [ticket.id]: {
-                                ...prev[ticket.id],
-                                positions: { ...prev[ticket.id]?.positions, fallback_2: e.target.value },
-                              },
-                            }))
-                          }
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        />
-                        <textarea
-                          placeholder="Red line *"
-                          value={newRuleForms[ticket.id]?.red_line || ""}
-                          onChange={(e) =>
-                            setNewRuleForms((prev) => ({
-                              ...prev,
-                              [ticket.id]: { ...prev[ticket.id], red_line: e.target.value },
-                            }))
-                          }
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        />
-                        <textarea
-                          placeholder="Escalation trigger"
-                          value={newRuleForms[ticket.id]?.escalation_trigger || ""}
-                          onChange={(e) =>
-                            setNewRuleForms((prev) => ({
-                              ...prev,
-                              [ticket.id]: { ...prev[ticket.id], escalation_trigger: e.target.value },
-                            }))
-                          }
-                          rows={2}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "select" }))}
-                            className="text-xs text-siemens hover:underline"
-                          >
-                            ← Back to existing rules
-                          </button>
-                          <button
-                            onClick={() => {
-                              setApproveModes((prev) => ({ ...prev, [ticket.id]: null }));
-                              setNewRuleForms((prev) => {
-                                const copy = { ...prev };
-                                delete copy[ticket.id];
-                                return copy;
-                              });
-                            }}
-                            className="text-xs text-slate-400 hover:text-slate-600"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Action feedback */}
-                {actionMessage?.id === ticket.id && (
-                  <div
-                    className={`px-6 py-3 border-t ${
-                      actionMessage.type === "success"
-                        ? "bg-green-50 border-green-200 text-green-700"
-                        : "bg-red-50 border-red-200 text-red-700"
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-semibold ${
+                      STATUS_STYLES[status]
                     }`}
                   >
-                    <p className="text-sm font-medium flex items-center gap-2">
-                      <i
-                        className={
-                          actionMessage.type === "success"
-                            ? "ri-check-line"
-                            : "ri-error-warning-line"
-                        }
-                      ></i>
-                      {actionMessage.text}
-                    </p>
-                  </div>
-                )}
-
-                {/* Actions */}
-                {ticket.status === "pending" && (
-                  <div className="px-6 py-4 border-t border-slate-100 flex items-center gap-3">
-                    <button
-                      onClick={() => handleApprove(ticket.id)}
-                      disabled={isActioning}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-siemens text-white text-sm font-medium hover:bg-siemens-dark transition-colors shadow-sm disabled:opacity-50"
-                    >
-                      {isActioning ? (
-                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                      ) : (
-                        <i className="ri-check-line"></i>
-                      )}
-                      Approve
-                    </button>
-                    <button
-                      onClick={() => handleReject(ticket.id)}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors"
-                    >
-                      <i className="ri-close-line"></i>
-                      Reject
-                    </button>
-                    {!mode && (
-                      <button
-                        onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "select" }))}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 transition-colors"
-                      >
-                        <i className="ri-git-merge-line"></i>
-                        Link Rule
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {ticket.status !== "pending" && !actionMessage && (
-                  <div className="px-6 py-4 border-t border-slate-100">
-                    <p
-                      className={`text-sm font-medium ${
-                        ticket.status === "approved"
-                          ? "text-green-700"
-                          : "text-red-700"
-                      }`}
-                    >
-                      <i
-                        className={`mr-1 ${
-                          ticket.status === "approved"
-                            ? "ri-check-line"
-                            : "ri-close-line"
-                        }`}
-                      ></i>
-                      This ticket has been {ticket.status}.
-                    </p>
-                  </div>
-                )}
-              </div>
+                    {formatLabel(status)}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  Last counterparty: {lastHistory?.counterparty ?? "None"}
+                </p>
+              </button>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      <AIGeneratePromptModal
-        open={aiModalOpen}
-        onClose={() => setAiModalOpen(false)}
-        onGenerated={handleAiGenerated}
-        defaultPrompt={aiModalDefaultPrompt}
-        clauseId={aiModalClauseId}
-      />
+      <section className="flex-1 overflow-y-auto">
+        {!selectedClause ? (
+          <div className="flex h-full items-center justify-center text-slate-500">
+            Select a clause to review source, edits, history, and negotiations.
+          </div>
+        ) : (
+          <div className="mx-auto max-w-6xl space-y-5 p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-mono text-slate-500">{selectedClause.clause_id}</p>
+                <h1 className="text-2xl font-semibold">{selectedClause.name}</h1>
+                <p className="mt-1 text-sm text-slate-500">
+                  v{selectedClause.meta?.version ?? 1} ·{" "}
+                  {formatLabel(selectedClause.meta?.review_status ?? "pending")}
+                </p>
+              </div>
+              <button
+                onClick={approveClause}
+                className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white hover:bg-siemens-dark"
+              >
+                <i className="ri-check-line mr-2" />
+                Approve
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1fr_360px]">
+              <div className="space-y-5">
+                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold">Structured Data</h3>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={saveDraft}
+                        className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() =>
+                          setEditDraft({
+                            name: selectedClause.name ?? "",
+                            positions: {
+                              preferred: selectedClause.positions?.preferred ?? "",
+                              fallback_1: selectedClause.positions?.fallback_1 ?? "",
+                              fallback_2: selectedClause.positions?.fallback_2 ?? "",
+                            },
+                            red_line: selectedClause.red_line ?? "",
+                            escalation_trigger: selectedClause.escalation_trigger ?? "",
+                            always_escalate: Boolean(selectedClause.always_escalate),
+                            keywords: selectedClause.keywords ?? [],
+                          })
+                        }
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <label className="text-xs font-semibold text-slate-500">
+                      Name
+                      <input
+                        value={editDraft.name ?? ""}
+                        onChange={(event) => updateDraftField("name", event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-500">
+                      Keywords
+                      <input
+                        value={(editDraft.keywords ?? []).join(", ")}
+                        onChange={(event) =>
+                          updateDraftField(
+                            "keywords",
+                            event.target.value.split(",").map((item) => item.trim()).filter(Boolean)
+                          )
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      />
+                    </label>
+                    {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
+                      <label key={field} className="text-xs font-semibold text-slate-500">
+                        {formatLabel(field)}
+                        <textarea
+                          value={editDraft.positions?.[field] ?? ""}
+                          onChange={(event) => updatePositionField(field, event.target.value)}
+                          className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        />
+                      </label>
+                    ))}
+                    <label className="text-xs font-semibold text-slate-500">
+                      Red line
+                      <textarea
+                        value={editDraft.red_line ?? ""}
+                        onChange={(event) => updateDraftField("red_line", event.target.value)}
+                        className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-500">
+                      Escalation trigger
+                      <textarea
+                        value={editDraft.escalation_trigger ?? ""}
+                        onChange={(event) => updateDraftField("escalation_trigger", event.target.value)}
+                        className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editDraft.always_escalate)}
+                        onChange={(event) => updateDraftField("always_escalate", event.target.checked)}
+                        className="h-4 w-4"
+                      />
+                      Always escalate
+                    </label>
+                  </div>
+                </section>
+
+                {selectedSuggestion && (
+                  <section className="rounded-lg border border-cyan-200 bg-cyan-50 p-5">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h3 className="font-semibold text-cyan-950">Evolve Suggestion</h3>
+                        <p className="mt-1 text-sm text-cyan-900">
+                          {selectedSuggestion.pattern_description}
+                        </p>
+                        <textarea
+                          value={evolveDraft}
+                          onChange={(event) => setEvolveDraft(event.target.value)}
+                          className="mt-3 h-24 w-full rounded-lg border border-cyan-200 bg-white/80 p-3 text-sm outline-none focus:border-cyan-700"
+                        />
+                        <p className="mt-2 text-xs text-cyan-800">
+                          Evidence: {selectedSuggestion.supporting_contracts.join(", ") || "none"} ·{" "}
+                          {selectedSuggestion.confidence}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <button
+                          onClick={() => approveEvolve(selectedSuggestion)}
+                          className="rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold text-white"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => rejectEvolve(selectedSuggestion.id)}
+                          className="rounded-lg border border-cyan-300 px-3 py-2 text-xs font-semibold text-cyan-800"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-semibold">Negotiation History</h3>
+                    <div className="flex gap-2">
+                      <select
+                        value={jurisdictionFilter}
+                        onChange={(event) => setJurisdictionFilter(event.target.value)}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      >
+                        <option value="all">All jurisdictions</option>
+                        {jurisdictions.map((value) => (
+                          <option key={value} value={value}>
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={outcomeFilter}
+                        onChange={(event) => setOutcomeFilter(event.target.value)}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      >
+                        <option value="all">All outcomes</option>
+                        <option value="preferred">Preferred</option>
+                        <option value="fallback_1">Fallback 1</option>
+                        <option value="fallback_2">Fallback 2</option>
+                        <option value="red_line_breached">Red Line Breached</option>
+                      </select>
+                    </div>
+                  </div>
+                  {filteredNegotiations.length === 0 ? (
+                    <p className="mt-4 text-sm text-slate-500">No negotiation history yet</p>
+                  ) : (
+                    <div className="mt-4 divide-y divide-slate-100">
+                      {filteredNegotiations.map((row, index) => (
+                        <div key={`${row.contract_id}-${index}`} className="py-3 text-sm">
+                          <p className="font-semibold">{row.contract_id ?? "Contract"}</p>
+                          <p className="text-slate-600">
+                            {row.counterparty ?? "Unknown"} ·{" "}
+                            {row.jurisdiction ?? "Not Available"} ·{" "}
+                            {formatLabel(row.outcome ?? "not available")} ·{" "}
+                            {row.escalated ? "Escalated" : "Not Escalated"}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              <aside className="space-y-5">
+                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                  <h3 className="font-semibold">Raw Source</h3>
+                  <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+                    {selectedClause.raw_source_segment || "No source text available"}
+                  </p>
+                </section>
+
+                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                  <h3 className="font-semibold">Version History</h3>
+                  {(selectedClause.history ?? []).length === 0 ? (
+                    <p className="mt-3 text-sm text-slate-500">No versions yet</p>
+                  ) : (
+                    <div className="mt-3 space-y-3">
+                      {(selectedClause.history ?? []).map((entry) => (
+                        <div key={`${entry.version}-${entry.timestamp}`} className="rounded-lg border border-slate-100 p-3">
+                          <p className="text-sm font-semibold">
+                            v{entry.version} · {entry.action}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {entry.approved_by} · {new Date(entry.timestamp).toLocaleString()}
+                          </p>
+                          <button
+                            onClick={() => restoreVersion(entry.version)}
+                            className="mt-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </aside>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -2,13 +2,15 @@
 
 import { useState } from "react";
 
+type GeneratedRule = Record<string, unknown>;
+
 interface AIGeneratePromptModalProps {
   open: boolean;
   onClose: () => void;
-  onGenerated: (rule: any) => void;
+  onGenerated: (rule: GeneratedRule) => void;
   defaultPrompt?: string;
   clauseId: string;
-  currentRule?: any;
+  currentRule?: GeneratedRule;
 }
 
 export default function AIGeneratePromptModal({
@@ -41,7 +43,7 @@ export default function AIGeneratePromptModal({
         }),
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as GeneratedRule & { error?: string };
 
       if (!res.ok) {
         setError(data.error || `Failed to generate rule (${res.status})`);

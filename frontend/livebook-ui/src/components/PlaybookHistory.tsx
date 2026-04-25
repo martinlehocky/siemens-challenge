@@ -1,304 +1,519 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import {
-  ReactFlow,
-  Background,
-  BackgroundVariant,
-  type Node,
-  type Edge,
-  type NodeTypes,
-  useNodesState,
-  useEdgesState,
-  ReactFlowProvider,
-  type ReactFlowInstance,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import HistoryNode from "./HistoryNode";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { diffWords, type VersionDiffRow } from "@/lib/versionDiff";
 
-const nodeTypes: NodeTypes = {
-  historyNode: HistoryNode,
-};
+const API_BASE = "/api/backend";
 
-interface HistoryEntry {
-  timestamp: string;
-  operation: string;
-  fromHash: string;
-  toHash: string;
+interface PlaybookSummary {
+  id: string;
+  name: string;
+  law_type?: string;
+  party_name?: string;
+  clause_count: number;
 }
 
-function parseHistoryLog(log: string): HistoryEntry[] {
-  const lines = log.trim().split("\n").filter(Boolean);
-  const entries: HistoryEntry[] = [];
-  for (const line of lines) {
-    const match = line.match(
-      /^\[(.+?)\]\s+op=(\w+)\s+from=([a-f0-9]+)\s+to=([a-f0-9]+)$/
-    );
-    if (match) {
-      entries.push({
-        timestamp: match[1],
-        operation: match[2],
-        fromHash: match[3],
-        toHash: match[4],
-      });
-    }
+interface Clause {
+  clause_id: string;
+  original_clause_id?: string;
+  name?: string;
+  clause_type?: string;
+  positions?: {
+    preferred?: string;
+    fallback_1?: string;
+    fallback_2?: string;
+  };
+  red_line?: string;
+  escalation_trigger?: string;
+  always_escalate?: boolean;
+  keywords?: string[];
+  meta?: {
+    review_status?: string;
+    version?: number;
+  };
+}
+
+interface ClauseDiff {
+  clause_id: string;
+  name: string;
+  status: "added" | "updated" | "removed";
+  changed_fields: VersionDiffRow[];
+}
+
+interface PlaybookVersion {
+  version_id: string;
+  playbook_id: string;
+  major: number;
+  minor: number;
+  label: string;
+  action: string;
+  timestamp?: string;
+  changed_clause_ids?: string[];
+  diff_summary?: {
+    changed_clause_count?: number;
+  };
+  snapshot?: Clause[];
+  diff?: ClauseDiff[];
+}
+
+interface PlaybookHistoryProps {
+  canRestore?: boolean;
+  audience?: "business" | "lawyer";
+}
+
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(await response.text());
   }
-  return entries;
+
+  return response.json();
 }
 
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return iso;
-  return date.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
+function formatTimestamp(timestamp?: string) {
+  if (!timestamp) return "Unknown date";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
   });
 }
 
-function buildNodesAndEdges(
-  entries: HistoryEntry[],
-  currentHash: string
-): { nodes: Node[]; edges: Edge[] } {
-  const nodes: Node[] = [];
-  const edges: Edge[] = [];
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    const version = `v1.${i}`;
-    const isActive = entry.toHash === currentHash.trim();
-
-    let author: string;
-    let summary: string;
-
-    if (entry.operation === "post") {
-      author = "System Generated";
-      summary = "Initial playbook upload and JSON extraction from PDF.";
-    } else if (entry.operation === "patch") {
-      author = "User Edit";
-      summary = "Playbook rules updated via patch operation.";
-    } else {
-      author = "Unknown";
-      summary = `Operation: ${entry.operation}`;
-    }
-
-    nodes.push({
-      id: `n${i + 1}`,
-      type: "historyNode",
-      position: { x: 60 + i * 420, y: 240 },
-      data: {
-        version,
-        date: formatDate(entry.timestamp),
-        author,
-        summary,
-        isActive,
-        toHash: entry.toHash,
-      },
-    });
-
-    if (i > 0) {
-      edges.push({
-        id: `e${i}-${i + 1}`,
-        source: `n${i}`,
-        target: `n${i + 1}`,
-        type: "smoothstep",
-        animated: true,
-        style: {
-          stroke: isActive ? "#009999" : "#cbd5e1",
-          strokeWidth: 2,
-        },
-      });
-    }
-  }
-
-  return { nodes, edges };
+function formatAction(action: string) {
+  return action
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function PlaybookFlow() {
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [versionCount, setVersionCount] = useState(0);
-  const [refreshKey, setRefreshKey] = useState(0);
+function formatFieldValue(value: unknown) {
+  if (value === undefined || value === null || value === "") return "Not set";
+  if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : "Not set";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  return String(value);
+}
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await fetch("/api/playbook/history");
-        if (!res.ok) {
-          const text = await res.text();
-          setError(text || `Failed to load history (${res.status})`);
-          setNodes([]);
-          setEdges([]);
-          return;
-        }
-        const data = await res.json();
-        const files = data.files || {};
-        const historyLog =
-          typeof files["history.log"] === "string"
-            ? files["history.log"]
-            : "";
-        const currentHash =
-          typeof files["CURRENT"] === "string" ? files["CURRENT"] : "";
-
-        const entries = parseHistoryLog(historyLog);
-        setVersionCount(entries.length);
-
-        if (entries.length === 0) {
-          setNodes([]);
-          setEdges([]);
-          return;
-        }
-
-        const { nodes: newNodes, edges: newEdges } = buildNodesAndEdges(
-          entries,
-          currentHash
-        );
-        setNodes(newNodes);
-        setEdges(newEdges);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Network error");
-        setNodes([]);
-        setEdges([]);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, [setNodes, setEdges, refreshKey]);
-
-  useEffect(() => {
-    const handler = () => setRefreshKey((k) => k + 1);
-    window.addEventListener("playbook-rollback", handler);
-    return () => window.removeEventListener("playbook-rollback", handler);
-  }, []);
-
-  const onInit = useCallback((instance: ReactFlowInstance<Node, Edge>) => {
-    instance.fitView({ padding: 0.15 });
-  }, []);
-
-  if (loading) {
-    return (
-      <div className="flex flex-col h-screen bg-gray-50">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Version History
-            </h2>
-            <p className="text-sm text-slate-500">
-              Track playbook evolution and revert to previous versions
-            </p>
-          </div>
-        </header>
-        <div className="flex-1 flex items-center justify-center">
-          <div className="flex flex-col items-center">
-            <div className="w-10 h-10 border-3 border-siemens/20 border-t-siemens rounded-full animate-spin mb-3"></div>
-            <p className="text-sm text-slate-500">Loading version history...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex flex-col h-screen bg-gray-50">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Version History
-            </h2>
-            <p className="text-sm text-slate-500">
-              Track playbook evolution and revert to previous versions
-            </p>
-          </div>
-        </header>
-        <div className="flex-1 flex items-center justify-center">
-          <div className="flex flex-col items-center text-center">
-            <div className="w-12 h-12 rounded-xl bg-red-50 flex items-center justify-center mb-3">
-              <i className="ri-error-warning-line text-xl text-red-500"></i>
-            </div>
-            <h3 className="text-base font-semibold text-slate-900 mb-1">
-              Failed to load history
-            </h3>
-            <p className="text-sm text-slate-500 max-w-md">{error}</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+function DiffRow({ row }: { row: VersionDiffRow }) {
+  const diff = diffWords(row.from, row.to);
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            Version History
-          </h2>
-          <p className="text-sm text-slate-500">
-            Track playbook evolution and revert to previous versions
+    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
+        <h5 className="text-sm font-semibold text-slate-900">{row.field}</h5>
+        <span className="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">
+          Changed
+        </span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2">
+        <div className="border-b border-slate-100 p-4 md:border-b-0 md:border-r">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+            Previous
+          </p>
+          <p className="text-sm leading-7 text-slate-800">
+            {diff.removed.map((part, index) => (
+              <span
+                key={`${part.token}-${index}`}
+                className={
+                  part.changed
+                    ? "rounded bg-red-50 px-1 text-red-700 line-through"
+                    : undefined
+                }
+              >
+                {part.token}
+              </span>
+            ))}
           </p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-siemens-pale text-siemens-dark text-sm font-medium border border-siemens/20">
-          <i className="ri-git-branch-line"></i>
-          {versionCount} Versions
+        <div className="p-4">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+            Selected
+          </p>
+          <p className="text-sm leading-7 text-slate-800">
+            {diff.added.map((part, index) => (
+              <span
+                key={`${part.token}-${index}`}
+                className={
+                  part.changed
+                    ? "rounded bg-emerald-50 px-1 text-emerald-700"
+                    : undefined
+                }
+              >
+                {part.token}
+              </span>
+            ))}
+          </p>
         </div>
-      </header>
-
-      {/* React Flow Canvas */}
-      <div className="flex-1">
-        {nodes.length === 0 ? (
-          <div className="flex items-center justify-center h-full">
-            <div className="flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
-                <i className="ri-git-branch-line text-xl text-slate-400"></i>
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-1">
-                No version history yet
-              </h3>
-              <p className="text-sm text-slate-500">
-                Upload or patch a playbook to start tracking versions.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            nodeTypes={nodeTypes}
-            onInit={onInit}
-            defaultViewport={{ x: 0, y: 0, zoom: 0.85 }}
-            attributionPosition="bottom-right"
-            minZoom={0.4}
-            maxZoom={1.2}
-            proOptions={{ hideAttribution: true }}
-            panOnScroll
-          >
-            <Background
-              variant={BackgroundVariant.Dots}
-              gap={20}
-              size={1}
-              color="#e2e8f0"
-            />
-          </ReactFlow>
-        )}
       </div>
-    </div>
+    </section>
   );
 }
 
-export default function PlaybookHistory() {
+function VersionCard({
+  version,
+  active,
+  onOpen,
+}: {
+  version: PlaybookVersion;
+  active: boolean;
+  onOpen: (version: PlaybookVersion) => void;
+}) {
   return (
-    <ReactFlowProvider>
-      <PlaybookFlow />
-    </ReactFlowProvider>
+    <button
+      type="button"
+      onClick={() => onOpen(version)}
+      className={`w-full rounded-lg bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
+        active
+          ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
+          : "border border-slate-200 border-l-4 border-l-slate-300"
+      }`}
+    >
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <span className="rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
+          {version.label}
+        </span>
+        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+          {version.diff_summary?.changed_clause_count ?? version.changed_clause_ids?.length ?? 0} changes
+        </span>
+      </div>
+      <p className="text-sm font-semibold text-slate-900">
+        {formatAction(version.action)}
+      </p>
+      <p className="mt-1 text-xs text-slate-500">{formatTimestamp(version.timestamp)}</p>
+      <p className="mt-3 font-mono text-[11px] text-slate-500">{version.version_id}</p>
+    </button>
+  );
+}
+
+function ClauseSnapshotCard({ clause }: { clause: Clause }) {
+  return (
+    <article className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="font-mono text-xs text-slate-500">
+            {clause.original_clause_id ?? clause.clause_id}
+          </p>
+          <h5 className="mt-1 text-sm font-semibold text-slate-900">
+            {clause.name ?? "Unnamed clause"}
+          </h5>
+        </div>
+        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-500">
+          {clause.meta?.review_status ?? "unknown"}
+        </span>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Preferred:</span>{" "}
+          {formatFieldValue(clause.positions?.preferred)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Fallback 1:</span>{" "}
+          {formatFieldValue(clause.positions?.fallback_1)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Fallback 2:</span>{" "}
+          {formatFieldValue(clause.positions?.fallback_2)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Always escalate:</span>{" "}
+          {formatFieldValue(clause.always_escalate)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
+          <span className="font-semibold text-slate-800">Red line:</span>{" "}
+          {formatFieldValue(clause.red_line)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
+          <span className="font-semibold text-slate-800">Escalation:</span>{" "}
+          {formatFieldValue(clause.escalation_trigger)}
+        </p>
+      </div>
+    </article>
+  );
+}
+
+export default function PlaybookHistory({
+  canRestore = true,
+  audience = "business",
+}: PlaybookHistoryProps) {
+  void canRestore;
+  void audience;
+  const [playbooks, setPlaybooks] = useState<PlaybookSummary[]>([]);
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState("");
+  const [versions, setVersions] = useState<PlaybookVersion[]>([]);
+  const [overview, setOverview] = useState<PlaybookVersion | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedPlaybook = useMemo(
+    () => playbooks.find((playbook) => playbook.id === selectedPlaybookId),
+    [playbooks, selectedPlaybookId]
+  );
+
+  const loadPlaybooks = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const list = await apiJson<PlaybookSummary[]>("/playbooks");
+      setPlaybooks(list);
+      setSelectedPlaybookId((current) => current || list[0]?.id || "");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadVersions = useCallback(async (playbookId: string) => {
+    if (!playbookId) {
+      setVersions([]);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const list = await apiJson<PlaybookVersion[]>(
+        `/playbooks/${encodeURIComponent(playbookId)}/versions`
+      );
+      setVersions(list);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      void loadPlaybooks();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadPlaybooks]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      void loadVersions(selectedPlaybookId);
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadVersions, selectedPlaybookId]);
+
+  const openVersion = useCallback(async (version: PlaybookVersion) => {
+    setIsLoadingDetail(true);
+    try {
+      const detail = await apiJson<PlaybookVersion>(
+        `/playbooks/${encodeURIComponent(version.playbook_id)}/versions/${encodeURIComponent(
+          version.version_id
+        )}`
+      );
+      setOverview(detail);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoadingDetail(false);
+    }
+  }, []);
+
+  return (
+    <div className="flex h-screen flex-col bg-gray-50">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-slate-900">Version History</h2>
+          <p className="text-sm text-slate-500">
+            Track playbook evolution by selected playbook
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={selectedPlaybookId}
+            onChange={(event) => {
+              setSelectedPlaybookId(event.target.value);
+              setOverview(null);
+            }}
+            className="min-w-72 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            {playbooks.map((playbook) => (
+              <option key={playbook.id} value={playbook.id}>
+                {playbook.name} ({playbook.clause_count})
+              </option>
+            ))}
+          </select>
+          <div className="flex items-center gap-2 rounded-full border border-siemens/20 bg-siemens-pale px-3 py-1.5 text-sm font-medium text-siemens-dark">
+            <i className="ri-git-branch-line"></i>
+            {versions.length} Versions
+          </div>
+        </div>
+      </header>
+
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
+        {error && (
+          <div className="mb-4 flex shrink-0 items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => void loadVersions(selectedPlaybookId)}
+              className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {selectedPlaybook && (
+          <div className="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+            <span className="font-semibold text-slate-900">{selectedPlaybook.name}</span>{" "}
+            · {selectedPlaybook.law_type ?? "General Commercial"} ·{" "}
+            {selectedPlaybook.party_name ?? "Opposite party"}
+          </div>
+        )}
+
+        {isLoading && versions.length === 0 ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-slate-500">
+            Loading version history...
+          </div>
+        ) : versions.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
+            No versions yet
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200 bg-slate-50/70">
+            <div className="w-max min-w-full px-6 py-8">
+              <div className="relative flex w-max min-w-full items-start gap-8">
+                {versions.length > 1 && (
+                  <div className="absolute left-44 right-44 top-5 h-0.5 bg-slate-200" />
+                )}
+                {versions.map((version, index) => (
+                  <div
+                    key={version.version_id}
+                    className="relative flex w-[22rem] shrink-0 flex-col items-center"
+                  >
+                    <div
+                      className={`z-10 mb-6 flex h-10 w-10 items-center justify-center rounded-full border-4 bg-white ${
+                        index === 0
+                          ? "border-siemens text-siemens"
+                          : "border-slate-300 text-slate-400"
+                      }`}
+                    >
+                      <i className={index === 0 ? "ri-checkbox-circle-fill" : "ri-circle-line"} />
+                    </div>
+                    <VersionCard
+                      version={version}
+                      active={index === 0}
+                      onOpen={(item) => void openVersion(item)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {overview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-6">
+          <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-siemens-dark">
+                  Playbook version
+                </p>
+                <h3 className="mt-1 text-lg font-semibold text-slate-900">
+                  {overview.label} · {selectedPlaybook?.name ?? overview.playbook_id}
+                </h3>
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {overview.version_id} · {formatAction(overview.action)} ·{" "}
+                  {formatTimestamp(overview.timestamp)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverview(null)}
+                className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close overview"
+              >
+                <i className="ri-close-line text-lg"></i>
+              </button>
+            </div>
+
+            <div className="min-h-0 overflow-auto px-6 py-5">
+              {isLoadingDetail ? (
+                <div className="p-6 text-sm text-slate-500">Loading version...</div>
+              ) : (
+                <>
+                  <section className="mb-6">
+                    <div className="mb-3 flex items-center gap-2">
+                      <i className="ri-git-compare-line text-siemens"></i>
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Changed clauses
+                      </h4>
+                    </div>
+                    {!overview.diff || overview.diff.length === 0 ? (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                        No tracked clause changes for this version.
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {overview.diff.map((clause) => (
+                          <section
+                            key={`${clause.clause_id}-${clause.status}`}
+                            className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+                          >
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <p className="font-mono text-xs text-slate-500">
+                                  {clause.clause_id}
+                                </p>
+                                <h5 className="mt-1 text-sm font-semibold text-slate-900">
+                                  {clause.name}
+                                </h5>
+                              </div>
+                              <span className="rounded bg-white px-2 py-1 text-xs font-semibold text-slate-600">
+                                {clause.status}
+                              </span>
+                            </div>
+                            {clause.changed_fields.length === 0 ? (
+                              <p className="text-sm text-slate-500">
+                                Clause {clause.status}.
+                              </p>
+                            ) : (
+                              <div className="space-y-3">
+                                {clause.changed_fields.map((row) => (
+                                  <DiffRow key={row.field} row={row} />
+                                ))}
+                              </div>
+                            )}
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section>
+                    <div className="mb-3 flex items-center gap-2">
+                      <i className="ri-book-open-line text-siemens"></i>
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Full playbook snapshot
+                      </h4>
+                    </div>
+                    <div className="space-y-3">
+                      {(overview.snapshot ?? []).map((clause) => (
+                        <ClauseSnapshotCard key={clause.clause_id} clause={clause} />
+                      ))}
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

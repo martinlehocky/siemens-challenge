@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Cross-contract pattern analysis
-*(status: skipped — hackathon uses pre-loaded data)*
+For the hackathon build, the system SHALL skip full cross-contract statistical analysis and use pre-loaded negotiation history.
 
 The system SHALL analyze how each clause has been negotiated across all contracts regardless of client or counterparty, and generate a suggestion when consistent deviation appears in 2 or more contracts.
 

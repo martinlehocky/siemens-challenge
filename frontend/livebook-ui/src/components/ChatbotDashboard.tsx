@@ -1,186 +1,52 @@
 "use client";
 
-import { useRef, useEffect, useState } from "react";
-import { useChat } from "../app/context/ChatContext";
+import { useState, useRef, useEffect } from "react";
+import { decodeSharePayload } from "@/lib/shareEncoding";
 import { useAuth } from "../app/context/AuthContext";
-import type { AssessmentData } from "../app/context/ChatContext";
+import PlaybookUploadModal from "./PlaybookUploadModal";
 
-function AssessmentBadge({ value }: { value: string }) {
-  const lower = value.toLowerCase();
-  if (lower === "yes") {
-    return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-100 text-green-700 text-xs font-bold uppercase tracking-wide border border-green-200">
-        <span className="w-2 h-2 rounded-full bg-green-500"></span>
-        Yes
-      </span>
-    );
-  }
-  if (lower === "no") {
-    return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-bold uppercase tracking-wide border border-red-200">
-        <span className="w-2 h-2 rounded-full bg-red-500"></span>
-        No
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-700 text-xs font-bold uppercase tracking-wide border border-amber-200">
-      <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-      {value.toUpperCase()}
-    </span>
-  );
+interface Message {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+  clause_ref?: string;
+  position_used?: string;
+  escalation_required?: boolean;
+  next_action?: string;
 }
 
-function AssessmentCard({ data }: { data: AssessmentData }) {
-  const [refOpen, setRefOpen] = useState(false);
-
-  return (
-    <div className="space-y-3">
-      {/* Assessment Badge */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-          Assessment
-        </span>
-        <AssessmentBadge value={data.applicable} />
-      </div>
-
-      {/* Description */}
-      {data.description && (
-        <p className="text-sm text-slate-800 leading-relaxed">
-          {data.description}
-        </p>
-      )}
-
-      {/* Collapsible Reference */}
-      {data.reference && (
-        <div className="rounded-lg border border-slate-200 overflow-hidden">
-          <button
-            onClick={() => setRefOpen(!refOpen)}
-            className="w-full flex items-center justify-between px-3 py-2 bg-slate-50 hover:bg-slate-100 transition-colors text-left"
-          >
-            <span className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-              <i className="ri-book-open-line"></i>
-              Reference from Playbook
-            </span>
-            <i
-              className={`ri-arrow-down-s-line text-slate-400 transition-transform ${
-                refOpen ? "rotate-180" : ""
-              }`}
-            ></i>
-          </button>
-          {refOpen && (
-            <div className="px-3 py-3 bg-white">
-              <p className="text-sm text-slate-700 leading-relaxed italic border-l-2 border-siemens pl-3">
-                &ldquo;{data.reference}&rdquo;
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+interface QuestionAnswer {
+  answer: string;
+  clause_ref: string;
+  position_used: string;
+  escalation_required: boolean;
+  next_action: string;
 }
 
-function EscalationBanner({
-  onEscalate,
-  onDismiss,
-}: {
-  onEscalate: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
-      <div className="flex items-start gap-2">
-        <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
-        <div className="flex-1">
-          <p className="text-sm font-medium text-amber-800">
-            This response mentions a red line or escalation trigger.
-          </p>
-          <p className="text-xs text-amber-600 mt-0.5">
-            Consider sending to Legal Counsel for review.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onEscalate}
-            className="px-3 py-1.5 rounded-md bg-amber-600 text-white text-xs font-medium hover:bg-amber-700 transition-colors"
-          >
-            Escalate to Legal
-          </button>
-          <button
-            onClick={onDismiss}
-            className="text-xs text-amber-600 hover:text-amber-800 underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function MessageActions({
-  onEscalate,
-}: {
-  onEscalate: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="p-1.5 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
-      >
-        <i className="ri-more-line text-sm"></i>
-      </button>
-      {open && (
-        <>
-          <div
-            className="fixed inset-0 z-10"
-            onClick={() => setOpen(false)}
-          />
-          <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg border border-slate-200 shadow-lg z-20 py-1">
-            <button
-              onClick={() => {
-                setOpen(false);
-                onEscalate();
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-            >
-              <i className="ri-arrow-up-line text-amber-500"></i>
-              Escalate to Legal
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function MessageContent({ message }: { message: { content: string; assessment?: AssessmentData } }) {
-  if (message.assessment) {
-    return <AssessmentCard data={message.assessment} />;
-  }
-
-  return (
-    <div className="whitespace-pre-wrap">
-      {message.content.split("**").map((part, i) =>
-        i % 2 === 1 ? (
-          <strong key={i} className="font-semibold">
-            {part}
-          </strong>
-        ) : (
-          part
-        )
-      )}
-    </div>
-  );
+interface EscalationFormState {
+  lawyerName: string;
+  lawyerEmail: string;
+  reason: string;
 }
 
 export default function ChatbotDashboard() {
-  const { messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion, handleEscalate } = useChat();
+  const { openPlaybookClause, userRole } = useAuth();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
+  const [activeEscalationId, setActiveEscalationId] = useState<string | null>(null);
+  const [escalationForm, setEscalationForm] = useState<EscalationFormState>({
+    lawyerName: "Legal Counsel",
+    lawyerEmail: "legal.counsel@siemens.com",
+    reason: "",
+  });
+  const [escalationStatus, setEscalationStatus] = useState<Record<string, string>>({});
+  const [escalationSubmitting, setEscalationSubmitting] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const sessionIdRef = useRef(`chat-${Date.now()}`);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -190,12 +56,201 @@ export default function ChatbotDashboard() {
     scrollToBottom();
   }, [messages]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const shared = params.get("answer");
+      if (!shared) return;
+      try {
+        const parsed = decodeSharePayload<QuestionAnswer>(shared);
+        setMessages([
+          {
+            id: "shared",
+            role: "assistant",
+            content: parsed.answer,
+            timestamp: "Shared",
+            clause_ref: parsed.clause_ref,
+            position_used: parsed.position_used,
+            escalation_required: parsed.escalation_required,
+            next_action: parsed.next_action,
+          },
+        ]);
+      } catch {
+        // Ignore malformed shared links.
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isLoading) return;
-    const question = input.trim();
+    if (!input.trim()) return;
+
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: "user",
+      content: input.trim(),
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+
+    const priorMessages = messages;
+    setMessages((prev) => [...prev, userMessage]);
     setInput("");
-    sendMessage(question);
+    setLoading(true);
+
+    try {
+      const response = await fetch("/api/backend/question", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          q: userMessage.content,
+          history: priorMessages.map((message) => ({
+            role: message.role,
+            content: message.content,
+          })),
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const answer = (await response.json()) as QuestionAnswer;
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: answer.answer,
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        clause_ref: answer.clause_ref,
+        position_used: answer.position_used,
+        escalation_required: answer.escalation_required,
+        next_action: answer.next_action,
+      };
+      setMessages((prev) => [...prev, assistantMessage]);
+    } catch (err) {
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: err instanceof Error ? err.message : String(err),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        escalation_required: true,
+        next_action: "Ask Legal Counsel before relying on this answer.",
+      };
+      setMessages((prev) => [...prev, assistantMessage]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatAnswer = (message: Message) =>
+    [
+      message.content,
+      message.clause_ref ? `Clause: ${message.clause_ref}` : null,
+      `Escalation: ${message.escalation_required ? "required" : "not required"}`,
+      message.next_action ? `Next action: ${message.next_action}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const copyAnswer = async (message: Message) => {
+    const text = formatAnswer(message);
+    const fallbackCopy = () => {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    };
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        fallbackCopy();
+      }
+    } catch {
+      fallbackCopy();
+    }
+    setCopiedMessageId(message.id);
+    window.setTimeout(() => {
+      setCopiedMessageId((current) => (current === message.id ? null : current));
+    }, 1600);
+  };
+
+  const questionFor = (message: Message) => {
+    const answerIndex = messages.findIndex((item) => item.id === message.id);
+    if (answerIndex <= 0) return "";
+    for (let index = answerIndex - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") return messages[index].content;
+    }
+    return "";
+  };
+
+  const submitEscalation = async (message: Message) => {
+    setEscalationSubmitting(true);
+    setEscalationStatus((prev) => ({ ...prev, [message.id]: "Creating review item..." }));
+    try {
+      const response = await fetch("/api/backend/escalations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          created_by: {
+            user_id: "local-business-user",
+            display_name: "Business User",
+            email: "business.user@siemens.com",
+            role: "business_user",
+          },
+          created_from: {
+            source: "chat",
+            session_id: sessionIdRef.current,
+            message_id: message.id,
+          },
+          lawyer: {
+            user_id: escalationForm.lawyerEmail || "local-lawyer",
+            display_name: escalationForm.lawyerName,
+            email: escalationForm.lawyerEmail,
+          },
+          question: questionFor(message) || "Shared chat answer",
+          answer: message.content,
+          clause_ref: message.clause_ref ?? "Unknown clause",
+          position_used: message.position_used ?? "preferred",
+          escalation_reason: escalationForm.reason,
+          next_action: message.next_action ?? "Review escalation before responding.",
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const result = (await response.json()) as {
+        notification_result?: { status?: string; message?: string };
+      };
+      const notification = result.notification_result?.status ?? "queued";
+      const note =
+        notification === "failed"
+          ? "Queued for review; notification failed."
+          : `Queued for review; notification ${notification}.`;
+      setEscalationStatus((prev) => ({ ...prev, [message.id]: note }));
+      setActiveEscalationId(null);
+      setEscalationForm((prev) => ({ ...prev, reason: "" }));
+    } catch (err) {
+      setEscalationStatus((prev) => ({
+        ...prev,
+        [message.id]: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setEscalationSubmitting(false);
+    }
   };
 
   return (
@@ -231,80 +286,187 @@ export default function ChatbotDashboard() {
           </div>
         )}
 
-        {messages.map((message, index) => {
-          const isLastAssistant =
-            message.role === "assistant" &&
-            index === messages.length - 1 &&
-            lastEscalationSuggestion !== null;
-
-          return (
-            <div key={message.id} className="space-y-1">
-              <div
-                className={`flex gap-4 ${
-                  message.role === "user" ? "justify-end" : "justify-start"
-                }`}
-              >
-                {message.role === "assistant" && (
-                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-siemens-pale flex items-center justify-center">
-                    <i className="ri-sparkling-line text-siemens text-sm"></i>
-                  </div>
-                )}
-                <div className="flex flex-col gap-1 max-w-2xl">
-                  <div
-                    className={`group relative px-5 py-4 rounded-2xl text-sm leading-relaxed ${
-                      message.role === "user"
-                        ? "bg-siemens text-white rounded-br-md"
-                        : "bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-sm"
-                    }`}
-                  >
-                    {message.role === "assistant" && (
-                      <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <MessageActions
-                          onEscalate={() =>
-                            handleEscalate(
-                              messages[index - 1]?.content || "",
-                              message.content || `${message.assessment?.applicable}: ${message.assessment?.description}`,
-                              undefined
-                            )
-                          }
-                        />
-                      </div>
-                    )}
-                    <MessageContent message={message} />
-                    <div
-                      className={`text-xs mt-2 ${
-                        message.role === "user"
-                          ? "text-siemens-pale"
-                          : "text-slate-400"
-                      }`}
-                    >
-                      {message.timestamp}
-                    </div>
-                  </div>
-
-                  {/* Auto-suggestion banner for last assistant message */}
-                  {isLastAssistant && lastEscalationSuggestion && (
-                    <EscalationBanner
-                      onEscalate={() =>
-                        handleEscalate(
-                          lastEscalationSuggestion.question,
-                          lastEscalationSuggestion.aiResponse,
-                          lastEscalationSuggestion.relatedClauseId
-                        )
-                      }
-                      onDismiss={clearEscalationSuggestion}
-                    />
-                  )}
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className={`flex gap-4 ${
+              message.role === "user" ? "justify-end" : "justify-start"
+            }`}
+          >
+            {message.role === "assistant" && (
+              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-siemens-pale flex items-center justify-center">
+                <i className="ri-sparkling-line text-siemens text-sm"></i>
+              </div>
+            )}
+            <div
+              className={`max-w-2xl px-5 py-4 rounded-2xl text-sm leading-relaxed ${
+                message.role === "user"
+                  ? "bg-siemens text-white rounded-br-md"
+                  : "bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-sm"
+              }`}
+            >
+              {message.role === "assistant" && message.escalation_required && (
+                <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
+                  <i className="ri-alarm-warning-line mr-2"></i>
+                  Escalation required
                 </div>
-                {message.role === "user" && (
-                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center">
-                    <i className="ri-user-line text-slate-600 text-sm"></i>
-                  </div>
+              )}
+              <div className="whitespace-pre-wrap">
+                {message.content.split("**").map((part, i) =>
+                  i % 2 === 1 ? (
+                    <strong key={i} className="font-semibold">
+                      {part}
+                    </strong>
+                  ) : (
+                    part
+                  )
                 )}
               </div>
+              {message.role === "assistant" && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {message.clause_ref && (
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-600">
+                      {message.clause_ref}
+                    </span>
+                  )}
+                  {message.next_action && (
+                    <p className="w-full rounded-lg bg-siemens-pale px-3 py-2 text-xs font-semibold text-siemens-dark">
+                      {message.next_action}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void copyAnswer(message)}
+                    className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-500"
+                  >
+                    <i
+                      className={`${
+                        copiedMessageId === message.id
+                          ? "ri-check-line"
+                          : "ri-file-copy-line"
+                      } mr-1`}
+                    ></i>
+                    {copiedMessageId === message.id ? "Copied" : "Copy"}
+                  </button>
+                  {message.clause_ref && message.position_used !== "clarification" && (
+                    <button
+                      type="button"
+                      onClick={() => openPlaybookClause(message.clause_ref ?? "")}
+                      className="rounded-lg border border-siemens/30 bg-siemens-pale px-2 py-1 text-xs font-semibold text-siemens-dark"
+                    >
+                      <i className="ri-book-open-line mr-1"></i>
+                      Open clause
+                    </button>
+                  )}
+                  {message.escalation_required && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveEscalationId((current) =>
+                          current === message.id ? null : message.id
+                        )
+                      }
+                      className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700"
+                    >
+                      <i className="ri-user-shared-line mr-1"></i>
+                      Escalate
+                    </button>
+                  )}
+                </div>
+              )}
+              {message.role === "assistant" &&
+                message.escalation_required &&
+                activeEscalationId === message.id && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void submitEscalation(message);
+                    }}
+                    className="mt-3 rounded-lg border border-red-100 bg-red-50/70 p-3"
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="text-xs font-semibold text-red-900">
+                        Lawyer
+                        <input
+                          value={escalationForm.lawyerName}
+                          onChange={(event) =>
+                            setEscalationForm((prev) => ({
+                              ...prev,
+                              lawyerName: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        />
+                      </label>
+                      <label className="text-xs font-semibold text-red-900">
+                        Email
+                        <input
+                          type="email"
+                          value={escalationForm.lawyerEmail}
+                          onChange={(event) =>
+                            setEscalationForm((prev) => ({
+                              ...prev,
+                              lawyerEmail: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        />
+                      </label>
+                    </div>
+                    <label className="mt-2 block text-xs font-semibold text-red-900">
+                      Reason
+                      <textarea
+                        value={escalationForm.reason}
+                        onChange={(event) =>
+                          setEscalationForm((prev) => ({
+                            ...prev,
+                            reason: event.target.value,
+                          }))
+                        }
+                        className="mt-1 h-20 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        placeholder="Counterparty asks for a red-line position"
+                      />
+                    </label>
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={escalationSubmitting}
+                        className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        Notify lawyer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveEscalationId(null)}
+                        className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              {message.role === "assistant" && escalationStatus[message.id] && (
+                <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+                  {escalationStatus[message.id]}
+                </p>
+              )}
+              <div
+                className={`text-xs mt-2 ${
+                  message.role === "user"
+                    ? "text-siemens-pale"
+                    : "text-slate-400"
+                }`}
+              >
+                {message.timestamp}
+              </div>
             </div>
-          );
-        })}
+            {message.role === "user" && (
+              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center">
+                <i className="ri-user-line text-slate-600 text-sm"></i>
+              </div>
+            )}
+          </div>
+        ))}
         <div ref={messagesEndRef} />
       </div>
 
@@ -324,21 +486,20 @@ export default function ChatbotDashboard() {
             />
             <button
               type="button"
+              onClick={() => setShowUpload(true)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-siemens transition-colors"
+              aria-label="Upload playbook"
+              title="Upload playbook"
             >
               <i className="ri-attachment-2 text-lg"></i>
             </button>
           </div>
           <button
             type="submit"
-            disabled={!input.trim() || isLoading}
+            disabled={!input.trim() || loading}
             className="flex-shrink-0 w-12 h-12 rounded-xl bg-siemens text-white flex items-center justify-center hover:bg-siemens-dark disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
           >
-            {isLoading ? (
-              <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-            ) : (
-              <i className="ri-send-plane-fill text-lg"></i>
-            )}
+            <i className={`${loading ? "ri-loader-4-line animate-spin" : "ri-send-plane-fill"} text-lg`}></i>
           </button>
         </form>
         <p className="text-center text-xs text-slate-400 mt-3">
@@ -346,6 +507,13 @@ export default function ChatbotDashboard() {
           legal decisions with Legal Counsel.
         </p>
       </div>
+      {showUpload && (
+        <PlaybookUploadModal
+          uploaderRole={userRole === "business" ? "business" : "lawyer"}
+          onUploadComplete={() => setShowUpload(false)}
+          onClose={() => setShowUpload(false)}
+        />
+      )}
     </div>
   );
 }

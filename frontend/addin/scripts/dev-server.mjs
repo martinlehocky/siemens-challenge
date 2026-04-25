@@ -13,6 +13,7 @@ const certDir = path.join(root, ".cert");
 const keyPath = path.join(certDir, "localhost-key.pem");
 const certPath = path.join(certDir, "localhost-cert.pem");
 const port = Number(process.env.PORT ?? 3001);
+const backendUrl = new URL(process.env.LIVEBOOK_BACKEND_URL ?? "http://127.0.0.1:3020");
 
 ensureCertificate();
 
@@ -37,8 +38,21 @@ const server = https.createServer(
   },
 );
 
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Port ${port} is already in use. Stop the other add-in server or set PORT.`);
+    process.exit(1);
+  }
+  if (error.code === "EPERM" || error.code === "EACCES") {
+    console.error(`Cannot bind https://127.0.0.1:${port}. Run from a normal Terminal or set PORT.`);
+    process.exit(1);
+  }
+  throw error;
+});
+
 server.listen(port, "127.0.0.1", () => {
   console.log(`Livebook add-in dev server: https://localhost:${port}/taskpane.html?office=mock`);
+  console.log(`Proxying /api to ${backendUrl.origin}`);
 });
 
 function ensureCertificate() {
@@ -72,11 +86,11 @@ function proxyToBackend(req, res) {
   const backendPath = req.url.replace(/^\/api/, "");
   const proxy = http.request(
     {
-      hostname: "localhost",
-      port: 3000,
+      hostname: backendUrl.hostname,
+      port: backendUrl.port || (backendUrl.protocol === "https:" ? 443 : 80),
       path: backendPath,
       method: req.method,
-      headers: { ...req.headers, host: "localhost:3000" },
+      headers: { ...req.headers, host: backendUrl.host },
     },
     (backendRes) => {
       res.writeHead(backendRes.statusCode ?? 502, backendRes.headers);
@@ -85,7 +99,9 @@ function proxyToBackend(req, res) {
   );
   proxy.on("error", (error) => {
     res.writeHead(502, { "content-type": "text/plain" });
-    res.end(`Backend unavailable: ${error.message}`);
+    res.end(
+      `Backend unavailable at ${backendUrl.origin}. Start it with: cd ../../backend && cargo run, or set LIVEBOOK_BACKEND_URL. ${error.message}`,
+    );
   });
   req.pipe(proxy);
 }

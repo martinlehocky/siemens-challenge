@@ -23,6 +23,7 @@ use tracing::{info, instrument, warn};
 #[instrument(skip(multipart))]
 pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (StatusCode, String)> {
     let mut uploaded_pdf: Option<Vec<u8>> = None;
+    let mut saw_file_field = false;
 
     while let Some(field) = multipart.next_field().await.map_err(|err| {
         (
@@ -30,14 +31,14 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             format!("invalid multipart payload: {err}"),
         )
     })? {
+        let field_name = field.name().map(str::to_owned);
+        if field_name.as_deref() != Some("file") {
+            continue;
+        }
+        saw_file_field = true;
+
         let file_name = field.file_name().map(str::to_owned);
         let content_type = field.content_type().map(str::to_owned);
-        let is_pdf = content_type
-            .as_deref()
-            .is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"))
-            || file_name
-                .as_deref()
-                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".pdf"));
 
         let bytes = field.bytes().await.map_err(|err| {
             (
@@ -46,19 +47,33 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             )
         })?;
 
-        if is_pdf || uploaded_pdf.is_none() {
-            uploaded_pdf = Some(bytes.to_vec());
-        }
+        let is_pdf = content_type
+            .as_deref()
+            .is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"))
+            || file_name
+                .as_deref()
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".pdf"))
+            || bytes.starts_with(b"%PDF-");
 
         if is_pdf {
+            uploaded_pdf = Some(bytes.to_vec());
             break;
         }
     }
 
-    let pdf = uploaded_pdf.ok_or((
-        StatusCode::BAD_REQUEST,
-        "multipart payload must include a PDF file".to_string(),
-    ))?;
+    let pdf = uploaded_pdf.ok_or_else(|| {
+        if saw_file_field {
+            (
+                StatusCode::BAD_REQUEST,
+                "multipart field `file` must contain a PDF".to_string(),
+            )
+        } else {
+            (
+                StatusCode::BAD_REQUEST,
+                "multipart payload must include a `file` field".to_string(),
+            )
+        }
+    })?;
     info!(pdf_size_bytes = pdf.len(), "received playbook PDF");
 
     fs::create_dir_all("playbook").await.map_err(|err| {
@@ -355,11 +370,14 @@ fn json_structure_matches(reference: &Value, candidate: &Value) -> bool {
             })
         }
         (Value::Array(ref_arr), Value::Array(cand_arr)) => {
-            ref_arr.len() == cand_arr.len()
-                && ref_arr
-                    .iter()
-                    .zip(cand_arr.iter())
-                    .all(|(left, right)| json_structure_matches(left, right))
+            if ref_arr.is_empty() || cand_arr.is_empty() {
+                return true;
+            }
+
+            let reference_item = &ref_arr[0];
+            cand_arr
+                .iter()
+                .all(|item| json_structure_matches(reference_item, item))
         }
         (Value::String(_), Value::String(_))
         | (Value::Number(_), Value::Number(_))

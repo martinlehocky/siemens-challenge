@@ -1,4 +1,4 @@
-use axum::{extract::Multipart, http::StatusCode};
+use axum::{Json, extract::Multipart, http::StatusCode};
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -96,60 +96,67 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
         )
     })?;
 
-    let output = Command::new("pdftotext")
-        .arg(&pdf_path)
-        .arg(&raw_txt_path)
-        .output()
-        .await
-        .map_err(|err| {
+    let process_result: Result<Value, (StatusCode, String)> = async {
+        let output = Command::new("pdftotext")
+            .arg(&pdf_path)
+            .arg(&raw_txt_path)
+            .output()
+            .await
+            .map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to execute pdftotext: {err}"),
+                )
+            })?;
+
+        if !output.status.success() {
+            warn!(
+                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                "pdftotext command failed"
+            );
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "pdftotext failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            ));
+        }
+
+        let extracted = fs::read_to_string(&raw_txt_path).await.map_err(|err| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to execute pdftotext: {err}"),
+                format!("failed to read extracted text: {err}"),
             )
         })?;
 
-    if !output.status.success() {
-        warn!(
-            stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-            "pdftotext command failed"
-        );
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!(
-                "pdftotext failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
+        let cleaned = clean_extracted_text(&extracted);
+        let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
+        let previous_playbook = read_playbook_or_null().await?;
+        let playbook_json_serialized =
+            serde_json::to_string_pretty(&playbook_json).map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to serialize playbook JSON: {err}"),
+                )
+            })?;
+        fs::write(playbook_json_path, playbook_json_serialized)
+            .await
+            .map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to write playbook JSON file: {err}"),
+                )
+            })?;
+        write_playbook_change_history(&previous_playbook, &playbook_json, "post").await?;
+        Ok(playbook_json)
     }
-
-    let extracted = fs::read_to_string(&raw_txt_path).await.map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to read extracted text: {err}"),
-        )
-    })?;
-
-    let cleaned = clean_extracted_text(&extracted);
-    let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
-    let previous_playbook = read_playbook_or_null().await?;
-    let playbook_json_serialized = serde_json::to_string_pretty(&playbook_json).map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to serialize playbook JSON: {err}"),
-        )
-    })?;
-    fs::write(playbook_json_path, playbook_json_serialized)
-        .await
-        .map_err(|err| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to write playbook JSON file: {err}"),
-            )
-        })?;
-    write_playbook_change_history(&previous_playbook, &playbook_json, "post").await?;
+    .await;
 
     let _ = fs::remove_file(&pdf_path).await;
     let _ = fs::remove_file(&raw_txt_path).await;
+
+    let playbook_json = process_result?;
     info!(
         output_path = %playbook_json_path,
         content_hash = hash_json_fnv1a(&playbook_json),
@@ -299,6 +306,64 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
     );
 
     Ok(StatusCode::CREATED)
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbook/history",
+    responses(
+        (status = 200, description = "Full .playbook history contents including CURRENT and history.log.", body = Value),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_history() -> Result<Json<Value>, (StatusCode, String)> {
+    let mut directory = fs::read_dir(".playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read .playbook directory: {err}"),
+        )
+    })?;
+
+    let mut files = serde_json::Map::new();
+
+    while let Some(entry) = directory.next_entry().await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to iterate .playbook directory: {err}"),
+        )
+    })? {
+        let file_type = entry.file_type().await.map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to inspect .playbook entry type: {err}"),
+            )
+        })?;
+        if !file_type.is_file() {
+            continue;
+        }
+
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        let content = fs::read_to_string(entry.path()).await.map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read .playbook/{file_name}: {err}"),
+            )
+        })?;
+
+        let value = if file_name.ends_with(".json") {
+            serde_json::from_str::<Value>(&content).unwrap_or_else(|_| Value::String(content))
+        } else {
+            Value::String(content)
+        };
+        files.insert(file_name, value);
+    }
+
+    Ok(Json(json!({
+        "path": ".playbook",
+        "files": files
+    })))
 }
 
 async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {

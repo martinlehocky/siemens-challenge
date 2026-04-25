@@ -6,15 +6,19 @@ type UploadState = "idle" | "uploading" | "success" | "error";
 
 const OPPOSITE_PARTY_NAMES = ["Globex GmbH", "Acme Corp", "Initech Ltd"];
 const SIEMENS_LAW_TYPES = [
-  "Energy",
-  "Data Protection",
-  "Procurement",
-  "Software & IP",
-  "Export Control",
-  "Competition",
-  "Employment",
-  "Corporate",
+  "Smart Infrastructure / Energy",
+  "Digital Industries / Automation",
+  "Data Privacy & Cybersecurity",
+  "Procurement & Supply Chain",
+  "Software, IP & Licensing",
+  "Export Control & Sanctions",
+  "Competition & Antitrust",
+  "Mobility & Rail",
+  "Healthcare & MedTech",
+  "Employment & Works Council",
+  "Corporate Governance & M&A",
   "ESG & Sustainability",
+  "Real Estate & Facilities",
   "General Commercial",
 ];
 
@@ -202,7 +206,7 @@ export default function PlaybookUploadModal({
                 </select>
               </label>
               <label className="text-xs font-semibold text-slate-500">
-                Law type
+                Siemens law domain
                 <select
                   value={lawType}
                   onChange={(event) => setLawType(event.target.value)}

@@ -345,52 +345,82 @@ fn default_party_name(playbook_type: &str) -> String {
 
 fn normalize_law_type(input: Option<&str>, fallback_text: &str) -> String {
     let candidate = input.unwrap_or(fallback_text).trim().to_ascii_lowercase();
-    let label = if candidate.contains("energy")
+    let label = if candidate.contains("smart infrastructure")
+        || candidate.contains("energy")
         || candidate.contains("grid")
         || candidate.contains("renewable")
+        || candidate.contains("building")
+        || candidate.contains("electrification")
         || candidate.contains("power")
     {
-        "Energy"
+        "Smart Infrastructure / Energy"
+    } else if candidate.contains("digital industries")
+        || candidate.contains("automation")
+        || candidate.contains("factory")
+        || candidate.contains("industrial")
+        || candidate.contains("plm")
+    {
+        "Digital Industries / Automation"
     } else if candidate.contains("data")
         || candidate.contains("privacy")
         || candidate.contains("gdpr")
         || candidate.contains("cyber")
     {
-        "Data Protection"
+        "Data Privacy & Cybersecurity"
     } else if candidate.contains("procurement")
         || candidate.contains("supplier")
         || candidate.contains("purchasing")
+        || candidate.contains("supply chain")
     {
-        "Procurement"
+        "Procurement & Supply Chain"
     } else if candidate.contains("software")
         || candidate.contains("ip")
         || candidate.contains("intellectual")
         || candidate.contains("license")
+        || candidate.contains("licensing")
     {
-        "Software & IP"
+        "Software, IP & Licensing"
     } else if candidate.contains("export")
         || candidate.contains("sanction")
         || candidate.contains("trade")
     {
-        "Export Control"
+        "Export Control & Sanctions"
     } else if candidate.contains("competition") || candidate.contains("antitrust") {
-        "Competition"
+        "Competition & Antitrust"
+    } else if candidate.contains("mobility")
+        || candidate.contains("rail")
+        || candidate.contains("rolling stock")
+        || candidate.contains("signaling")
+    {
+        "Mobility & Rail"
+    } else if candidate.contains("healthcare")
+        || candidate.contains("healthineers")
+        || candidate.contains("medtech")
+        || candidate.contains("medical")
+    {
+        "Healthcare & MedTech"
     } else if candidate.contains("employment")
         || candidate.contains("labor")
         || candidate.contains("works council")
     {
-        "Employment"
+        "Employment & Works Council"
     } else if candidate.contains("corporate")
         || candidate.contains("governance")
         || candidate.contains("m&a")
         || candidate.contains("merger")
     {
-        "Corporate"
+        "Corporate Governance & M&A"
     } else if candidate.contains("esg")
         || candidate.contains("sustainability")
         || candidate.contains("environment")
     {
         "ESG & Sustainability"
+    } else if candidate.contains("real estate")
+        || candidate.contains("facility")
+        || candidate.contains("facilities")
+        || candidate.contains("lease")
+    {
+        "Real Estate & Facilities"
     } else {
         input
             .map(str::trim)
@@ -1463,9 +1493,11 @@ fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Opt
     object
         .entry("party_name".to_string())
         .or_insert_with(|| Value::String(default_party_name("opposite_party")));
-    object
-        .entry("law_type".to_string())
-        .or_insert_with(|| Value::String(law_type));
+    let normalized_law_type = normalize_law_type(
+        object.get("law_type").and_then(Value::as_str),
+        &law_type,
+    );
+    object.insert("law_type".to_string(), Value::String(normalized_law_type));
     object
         .entry("original_clause_id".to_string())
         .or_insert_with(|| Value::String(original_clause_id));

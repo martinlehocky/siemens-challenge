@@ -5,6 +5,22 @@ import { useAuth } from "../app/context/AuthContext";
 import PlaybookUploadModal from "./PlaybookUploadModal";
 
 const API_BASE = "/api/backend";
+const SIEMENS_LAW_TYPES = [
+  "Smart Infrastructure / Energy",
+  "Digital Industries / Automation",
+  "Data Privacy & Cybersecurity",
+  "Procurement & Supply Chain",
+  "Software, IP & Licensing",
+  "Export Control & Sanctions",
+  "Competition & Antitrust",
+  "Mobility & Rail",
+  "Healthcare & MedTech",
+  "Employment & Works Council",
+  "Corporate Governance & M&A",
+  "ESG & Sustainability",
+  "Real Estate & Facilities",
+  "General Commercial",
+];
 
 interface Clause {
   clause_id: string;
@@ -378,7 +394,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
             onChange={(event) => setActiveLawType(event.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
           >
-            <option value="all">All law types</option>
+            <option value="all">All Siemens law domains</option>
             {lawTypes.map((type) => (
               <option key={type} value={type}>
                 {type}
@@ -536,13 +552,20 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                     />
                   </label>
                   <label className="text-xs font-semibold text-slate-500">
-                    Law type
-                    <input
+                    Siemens law domain
+                    <select
                       value={draft.law_type ?? ""}
                       onChange={(event) => updateDraftField("law_type", event.target.value)}
-                      readOnly={readOnly}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                    />
+                      disabled={readOnly}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens disabled:bg-slate-50"
+                    >
+                      <option value="">Unassigned</option>
+                      {SIEMENS_LAW_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <label className="text-xs font-semibold text-slate-500 md:col-span-2">
                     Keywords

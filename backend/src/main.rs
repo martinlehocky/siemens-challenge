@@ -1,6 +1,15 @@
 mod routes;
-use axum::{Router, routing::get};
-use routes::{ApiDoc, get_playbook_history, patch_playbook, post_playbook};
+use axum::{
+    Router,
+    routing::{get, post},
+};
+use routes::{
+    ApiDoc, approve_email_queue, approve_evolve, approve_playbook_clause, get_clause_history,
+    get_email_queue, get_evolve, get_playbook, get_playbook_clause, get_playbook_history,
+    get_playbook_review, ingest_email, patch_playbook, patch_playbook_clause, post_playbook,
+    post_question, reject_email_queue, reject_evolve, restore_clause_version,
+    run_email_processing_loop, run_evolve_analysis,
+};
 use std::net::SocketAddr;
 use tracing::info;
 use utoipa::OpenApi;
@@ -21,13 +30,39 @@ async fn main() {
         )
         .init();
 
+    tokio::spawn(run_email_processing_loop());
+    tokio::spawn(async {
+        let _ = run_evolve_analysis().await;
+    });
+
     let app = Router::new()
         .route(
             "/playbook",
-            axum::routing::post(post_playbook).patch(patch_playbook),
+            get(get_playbook).post(post_playbook).patch(patch_playbook),
         )
+        .route("/playbook/review", get(get_playbook_review))
         .route("/playbook/history", get(get_playbook_history))
-        .route("/question", get(routes::get_question))
+        .route(
+            "/playbook/{clause_id}",
+            get(get_playbook_clause).patch(patch_playbook_clause),
+        )
+        .route(
+            "/playbook/{clause_id}/approve",
+            post(approve_playbook_clause),
+        )
+        .route("/playbook/{clause_id}/history", get(get_clause_history))
+        .route(
+            "/playbook/{clause_id}/restore/{version}",
+            post(restore_clause_version),
+        )
+        .route("/question", get(routes::get_question).post(post_question))
+        .route("/evolve", get(get_evolve))
+        .route("/evolve/{id}/approve", post(approve_evolve))
+        .route("/evolve/{id}/reject", post(reject_evolve))
+        .route("/email/ingest", post(ingest_email))
+        .route("/email/queue", get(get_email_queue))
+        .route("/email/queue/{id}/approve", post(approve_email_queue))
+        .route("/email/queue/{id}/reject", post(reject_email_queue))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3020));

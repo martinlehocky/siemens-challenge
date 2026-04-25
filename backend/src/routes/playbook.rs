@@ -1,9 +1,33 @@
-use axum::{Json, extract::Multipart, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Multipart, Path, Query},
+    http::StatusCode,
+};
 use chrono::Utc;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::routes::evolve::run_evolve_analysis;
+
+#[derive(Deserialize, ToSchema)]
+pub struct ClauseApprovalRequest {
+    pub approved_by: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct HistoryQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ClauseHistoryResponse {
+    pub history: Vec<Value>,
+}
 
 #[utoipa::path(
     post,
@@ -89,7 +113,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     let raw_txt_path = format!("playbook/playbook_{nonce}_raw.txt");
     let playbook_json_path = "playbook/playbook.json";
 
-    fs::write(&pdf_path, pdf).await.map_err(|err| {
+    fs::write(&pdf_path, &pdf).await.map_err(|err| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("failed to write uploaded PDF: {err}"),
@@ -97,41 +121,11 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     })?;
 
     let process_result: Result<Value, (StatusCode, String)> = async {
-        let output = Command::new("pdftotext")
-            .arg(&pdf_path)
-            .arg(&raw_txt_path)
-            .output()
-            .await
-            .map_err(|err| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("failed to execute pdftotext: {err}"),
-                )
-            })?;
-
-        if !output.status.success() {
-            warn!(
-                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-                "pdftotext command failed"
-            );
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "pdftotext failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ),
-            ));
-        }
-
-        let extracted = fs::read_to_string(&raw_txt_path).await.map_err(|err| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to read extracted text: {err}"),
-            )
-        })?;
-
+        let extracted = extract_pdf_text(&pdf_path, &raw_txt_path, &pdf).await?;
         let cleaned = clean_extracted_text(&extracted);
-        let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
+        let mut playbook_json = build_playbook_json_with_openai(&cleaned).await?;
+        normalize_playbook_value(&mut playbook_json);
+        write_raw_source_segments(&playbook_json, &cleaned).await?;
         let previous_playbook = read_playbook_or_null().await?;
         let playbook_json_serialized =
             serde_json::to_string_pretty(&playbook_json).map_err(|err| {
@@ -157,6 +151,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     let _ = fs::remove_file(&raw_txt_path).await;
 
     let playbook_json = process_result?;
+    let _ = run_evolve_analysis().await;
     info!(
         output_path = %playbook_json_path,
         content_hash = hash_json_fnv1a(&playbook_json),
@@ -172,6 +167,53 @@ fn clean_extracted_text(input: &str) -> String {
         .replace("<200b>", "")
         .replace('\u{000C}', "")
         .replace("^L", "")
+}
+
+async fn extract_pdf_text(
+    pdf_path: &str,
+    raw_txt_path: &str,
+    pdf_bytes: &[u8],
+) -> Result<String, (StatusCode, String)> {
+    match Command::new("pdftotext")
+        .arg(pdf_path)
+        .arg(raw_txt_path)
+        .output()
+        .await
+    {
+        Ok(output) if output.status.success() => {
+            fs::read_to_string(raw_txt_path).await.map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to read extracted text: {err}"),
+                )
+            })
+        }
+        Ok(output) => {
+            warn!(
+                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                "pdftotext failed; falling back to Rust PDF extraction"
+            );
+            extract_pdf_text_from_bytes(pdf_bytes).map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to extract PDF text: {err}"),
+                )
+            })
+        }
+        Err(err) => {
+            warn!(%err, "pdftotext unavailable; falling back to Rust PDF extraction");
+            extract_pdf_text_from_bytes(pdf_bytes).map_err(|fallback_err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to extract PDF text: {fallback_err}"),
+                )
+            })
+        }
+    }
+}
+
+fn extract_pdf_text_from_bytes(pdf_bytes: &[u8]) -> Result<String, String> {
+    pdf_extract::extract_text_from_mem(pdf_bytes).map_err(|err| err.to_string())
 }
 
 #[utoipa::path(
@@ -277,7 +319,8 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
         changed_sections.push(format!("[{idx}]"));
     }
 
-    let current = Value::Array(current_arr);
+    let mut current = Value::Array(current_arr);
+    normalize_playbook_value(&mut current);
 
     let merged_hash = hash_json_fnv1a(&current);
     let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
@@ -296,6 +339,7 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
             )
         })?;
     write_playbook_change_history(&previous, &current, "patch").await?;
+    let _ = run_evolve_analysis().await;
 
     info!(
         current_hash,
@@ -306,6 +350,249 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
     );
 
     Ok(StatusCode::CREATED)
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbook",
+    responses(
+        (status = 200, description = "All clauses with computed dashboard status.", body = Vec<Value>),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook() -> Result<Json<Value>, (StatusCode, String)> {
+    let mut clauses = read_playbook_array().await?;
+    for clause in &mut clauses {
+        add_computed_status(clause);
+    }
+    clauses.sort_by(sort_clause_dashboard);
+    Ok(Json(Value::Array(clauses)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbook/{clause_id}",
+    params(("clause_id" = String, Path, description = "Clause ID")),
+    responses(
+        (status = 200, description = "Clause with raw source segment.", body = Value),
+        (status = 404, description = "Clause not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_clause(
+    Path(clause_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let clauses = read_playbook_array().await?;
+    let mut clause = clauses
+        .into_iter()
+        .find(|entry| entry.get("clause_id").and_then(Value::as_str) == Some(clause_id.as_str()))
+        .ok_or((StatusCode::NOT_FOUND, "clause not found".to_string()))?;
+
+    let raw_segments = read_raw_source_segments().await?;
+    let raw_source_segment = raw_segments
+        .get(&clause_id)
+        .and_then(Value::as_str)
+        .unwrap_or("No source text available")
+        .to_string();
+
+    add_computed_status(&mut clause);
+    if let Some(object) = clause.as_object_mut() {
+        object.insert(
+            "raw_source_segment".to_string(),
+            Value::String(raw_source_segment),
+        );
+    }
+    Ok(Json(clause))
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbook/review",
+    responses(
+        (status = 200, description = "Clauses sorted for lawyer review.", body = Vec<Value>),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_review() -> Result<Json<Value>, (StatusCode, String)> {
+    let mut clauses = read_playbook_array().await?;
+    clauses.sort_by(sort_clause_review);
+    Ok(Json(Value::Array(clauses)))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/playbook/{clause_id}",
+    params(("clause_id" = String, Path, description = "Clause ID")),
+    request_body = Value,
+    responses(
+        (status = 200, description = "Clause partially updated.", body = Value),
+        (status = 400, description = "Invalid patch body."),
+        (status = 404, description = "Clause not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body))]
+pub async fn patch_playbook_clause(
+    Path(clause_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    if !body.is_object() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "clause patch body must be a JSON object".to_string(),
+        ));
+    }
+
+    let mut clauses = read_playbook_array().await?;
+    let idx = find_clause_index(&clauses, &clause_id)?;
+    deep_merge(&mut clauses[idx], &body);
+    increment_meta_version(&mut clauses[idx]);
+    set_meta_string(&mut clauses[idx], "review_status", "pending");
+    normalize_clause(&mut clauses[idx]);
+    let updated = clauses[idx].clone();
+    write_playbook_array(&clauses, "clause_patch").await?;
+    if body.get("negotiation_history").is_some() {
+        let _ = run_evolve_analysis().await;
+    }
+    Ok(Json(updated))
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/{clause_id}/approve",
+    params(("clause_id" = String, Path, description = "Clause ID")),
+    request_body = ClauseApprovalRequest,
+    responses(
+        (status = 200, description = "Clause approved.", body = Value),
+        (status = 404, description = "Clause not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body))]
+pub async fn approve_playbook_clause(
+    Path(clause_id): Path<String>,
+    body: Option<Json<ClauseApprovalRequest>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let approved_by = body
+        .and_then(|Json(body)| body.approved_by)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "lawyer".to_string());
+    let mut clauses = read_playbook_array().await?;
+    let idx = find_clause_index(&clauses, &clause_id)?;
+    append_clause_history_entry(&mut clauses[idx], &approved_by, "edit");
+    set_meta_string(&mut clauses[idx], "review_status", "approved");
+    set_meta_string(&mut clauses[idx], "approved_by", &approved_by);
+    normalize_clause(&mut clauses[idx]);
+    let updated = clauses[idx].clone();
+    write_playbook_array(&clauses, "clause_approve").await?;
+    Ok(Json(updated))
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbook/{clause_id}/history",
+    params(
+        ("clause_id" = String, Path, description = "Clause ID"),
+        HistoryQuery
+    ),
+    responses(
+        (status = 200, description = "Clause history entries oldest first.", body = ClauseHistoryResponse),
+        (status = 404, description = "Clause not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_clause_history(
+    Path(clause_id): Path<String>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let clauses = read_playbook_array().await?;
+    let clause = clauses
+        .iter()
+        .find(|entry| entry.get("clause_id").and_then(Value::as_str) == Some(clause_id.as_str()))
+        .ok_or((StatusCode::NOT_FOUND, "clause not found".to_string()))?;
+    let mut history = clause
+        .get("history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    history
+        .retain(|entry| history_entry_in_range(entry, query.from.as_deref(), query.to.as_deref()));
+    Ok(Json(Value::Array(history)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/{clause_id}/restore/{version}",
+    params(
+        ("clause_id" = String, Path, description = "Clause ID"),
+        ("version" = u64, Path, description = "Version to restore")
+    ),
+    responses(
+        (status = 200, description = "Clause restored to historical snapshot.", body = Value),
+        (status = 404, description = "Clause or version not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn restore_clause_version(
+    Path((clause_id, version)): Path<(String, u64)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let mut clauses = read_playbook_array().await?;
+    let idx = find_clause_index(&clauses, &clause_id)?;
+    let snapshot = clauses[idx]
+        .get("history")
+        .and_then(Value::as_array)
+        .and_then(|history| {
+            history
+                .iter()
+                .find(|entry| entry.get("version").and_then(Value::as_u64) == Some(version))
+        })
+        .and_then(|entry| entry.get("fields_snapshot"))
+        .cloned()
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "history version not found".to_string(),
+        ))?;
+
+    let existing_history = clauses[idx]
+        .get("history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    append_clause_history_entry(&mut clauses[idx], "lawyer", "restore");
+    let appended_history = clauses[idx]
+        .get("history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or(existing_history);
+
+    if let (Some(clause), Some(snapshot_object)) =
+        (clauses[idx].as_object_mut(), snapshot.as_object())
+    {
+        for (key, value) in snapshot_object {
+            if key != "history" {
+                clause.insert(key.clone(), value.clone());
+            }
+        }
+        clause.insert("history".to_string(), Value::Array(appended_history));
+    }
+    increment_meta_version(&mut clauses[idx]);
+    set_meta_string(&mut clauses[idx], "review_status", "approved");
+    normalize_clause(&mut clauses[idx]);
+    let updated = clauses[idx].clone();
+    write_playbook_array(&clauses, "clause_restore").await?;
+    Ok(Json(updated))
 }
 
 #[utoipa::path(
@@ -364,6 +651,348 @@ pub async fn get_playbook_history() -> Result<Json<Value>, (StatusCode, String)>
         "path": ".playbook",
         "files": files
     })))
+}
+
+async fn read_playbook_array() -> Result<Vec<Value>, (StatusCode, String)> {
+    let mut value = read_playbook_or_null().await?;
+    normalize_playbook_value(&mut value);
+    match value {
+        Value::Array(clauses) => Ok(clauses),
+        Value::Null => Ok(Vec::new()),
+        _ => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "playbook JSON must be an array".to_string(),
+        )),
+    }
+}
+
+async fn write_playbook_array(
+    clauses: &[Value],
+    operation: &str,
+) -> Result<(), (StatusCode, String)> {
+    fs::create_dir_all("playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to create playbook directory: {err}"),
+        )
+    })?;
+    let previous = read_playbook_or_null().await?;
+    let current = Value::Array(clauses.to_vec());
+    let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize playbook JSON: {err}"),
+        )
+    })?;
+    fs::write("playbook/playbook.json", serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write playbook JSON file: {err}"),
+            )
+        })?;
+    write_playbook_change_history(&previous, &current, operation).await
+}
+
+fn find_clause_index(clauses: &[Value], clause_id: &str) -> Result<usize, (StatusCode, String)> {
+    clauses
+        .iter()
+        .position(|entry| entry.get("clause_id").and_then(Value::as_str) == Some(clause_id))
+        .ok_or((StatusCode::NOT_FOUND, "clause not found".to_string()))
+}
+
+fn normalize_playbook_value(value: &mut Value) {
+    match value {
+        Value::Object(_) => {
+            let mut wrapped = Value::Array(vec![value.take()]);
+            normalize_playbook_value(&mut wrapped);
+            *value = wrapped;
+        }
+        Value::Array(clauses) => {
+            for clause in clauses {
+                normalize_clause(clause);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn normalize_clause(clause: &mut Value) {
+    let low_confidence = is_clause_low_confidence(clause);
+    let Some(object) = clause.as_object_mut() else {
+        return;
+    };
+    object.insert("low_confidence".to_string(), Value::Bool(low_confidence));
+    object
+        .entry("history".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+
+    let meta = object
+        .entry("meta".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(meta_object) = meta.as_object_mut() {
+        meta_object
+            .entry("version".to_string())
+            .or_insert_with(|| Value::Number(1.into()));
+        meta_object
+            .entry("review_status".to_string())
+            .or_insert_with(|| Value::String("pending".to_string()));
+        meta_object
+            .entry("pending_evolve".to_string())
+            .or_insert(Value::Bool(false));
+    }
+}
+
+fn is_clause_low_confidence(clause: &Value) -> bool {
+    fn non_empty_string(value: Option<&Value>) -> bool {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    let positions = clause.get("positions");
+    let has_positions = non_empty_string(positions.and_then(|p| p.get("preferred")))
+        && non_empty_string(positions.and_then(|p| p.get("fallback_1")))
+        && non_empty_string(positions.and_then(|p| p.get("fallback_2")));
+    let has_required_strings = non_empty_string(clause.get("red_line"))
+        && non_empty_string(clause.get("escalation_trigger"));
+    let has_always_escalate = clause
+        .get("always_escalate")
+        .and_then(Value::as_bool)
+        .is_some();
+    let has_keywords = clause
+        .get("keywords")
+        .and_then(Value::as_array)
+        .is_some_and(|values| !values.is_empty());
+
+    !(has_positions && has_required_strings && has_always_escalate && has_keywords)
+}
+
+fn add_computed_status(clause: &mut Value) {
+    let status = compute_clause_status(clause);
+    if let Some(object) = clause.as_object_mut() {
+        object.insert("status".to_string(), Value::String(status.to_string()));
+    }
+}
+
+fn compute_clause_status(clause: &Value) -> &'static str {
+    if clause
+        .get("meta")
+        .and_then(|meta| meta.get("review_status"))
+        .and_then(Value::as_str)
+        == Some("pending")
+    {
+        return "review pending";
+    }
+    if clause
+        .get("meta")
+        .and_then(|meta| meta.get("pending_evolve"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return "evolve suggestion";
+    }
+    if clause.get("always_escalate").and_then(Value::as_bool) == Some(true) {
+        return "escalated";
+    }
+    "ok"
+}
+
+fn sort_clause_dashboard(a: &Value, b: &Value) -> std::cmp::Ordering {
+    let a_open = compute_clause_status(a) != "ok";
+    let b_open = compute_clause_status(b) != "ok";
+    b_open
+        .cmp(&a_open)
+        .then_with(|| clause_name(a).cmp(&clause_name(b)))
+}
+
+fn sort_clause_review(a: &Value, b: &Value) -> std::cmp::Ordering {
+    let rank = |clause: &Value| {
+        let pending = clause
+            .get("meta")
+            .and_then(|meta| meta.get("review_status"))
+            .and_then(Value::as_str)
+            != Some("approved");
+        let low = clause
+            .get("low_confidence")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        match (pending, low) {
+            (true, true) => 0,
+            (true, false) => 1,
+            (false, _) => 2,
+        }
+    };
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| clause_name(a).cmp(&clause_name(b)))
+}
+
+fn clause_name(clause: &Value) -> String {
+    clause
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn deep_merge(target: &mut Value, patch: &Value) {
+    match (target, patch) {
+        (Value::Object(target_object), Value::Object(patch_object)) => {
+            for (key, value) in patch_object {
+                if key == "clause_id" {
+                    continue;
+                }
+                match (target_object.get_mut(key), value) {
+                    (Some(existing @ Value::Object(_)), Value::Object(_)) => {
+                        deep_merge(existing, value);
+                    }
+                    _ => {
+                        target_object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (target, patch) => *target = patch.clone(),
+    }
+}
+
+fn increment_meta_version(clause: &mut Value) {
+    let Some(object) = clause.as_object_mut() else {
+        return;
+    };
+    let meta = object
+        .entry("meta".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(meta_object) = meta.as_object_mut() else {
+        return;
+    };
+    let next = meta_object
+        .get("version")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        + 1;
+    meta_object.insert("version".to_string(), Value::Number(next.into()));
+}
+
+fn set_meta_string(clause: &mut Value, key: &str, value: &str) {
+    let Some(object) = clause.as_object_mut() else {
+        return;
+    };
+    let meta = object
+        .entry("meta".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(meta_object) = meta.as_object_mut() {
+        meta_object.insert(key.to_string(), Value::String(value.to_string()));
+    }
+}
+
+fn append_clause_history_entry(clause: &mut Value, approved_by: &str, action: &str) {
+    let version = clause
+        .get("meta")
+        .and_then(|meta| meta.get("version"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let snapshot = snapshot_clause_fields(clause);
+    let entry = json!({
+        "version": version,
+        "fields_snapshot": snapshot,
+        "approved_by": approved_by,
+        "timestamp": Utc::now().to_rfc3339(),
+        "action": action
+    });
+    if let Some(object) = clause.as_object_mut() {
+        let history = object
+            .entry("history".to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Some(history_array) = history.as_array_mut() {
+            history_array.push(entry);
+        }
+    }
+}
+
+fn snapshot_clause_fields(clause: &Value) -> Value {
+    let mut snapshot = clause.clone();
+    if let Some(object) = snapshot.as_object_mut() {
+        object.remove("history");
+        object.remove("status");
+        object.remove("raw_source_segment");
+    }
+    snapshot
+}
+
+fn history_entry_in_range(entry: &Value, from: Option<&str>, to: Option<&str>) -> bool {
+    let timestamp = entry.get("timestamp").and_then(Value::as_str).unwrap_or("");
+    if let Some(from) = from {
+        if timestamp < from {
+            return false;
+        }
+    }
+    if let Some(to) = to {
+        if timestamp > to {
+            return false;
+        }
+    }
+    true
+}
+
+async fn read_raw_source_segments() -> Result<Value, (StatusCode, String)> {
+    match fs::read_to_string("playbook/raw_source_segments.json").await {
+        Ok(content) => serde_json::from_str(&content).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("raw source segment store is invalid: {err}"),
+            )
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Map::new())),
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read raw source segment store: {err}"),
+        )),
+    }
+}
+
+async fn write_raw_source_segments(
+    playbook: &Value,
+    raw_text: &str,
+) -> Result<(), (StatusCode, String)> {
+    let mut segments = Map::new();
+    if let Some(clauses) = playbook.as_array() {
+        for clause in clauses {
+            if let Some(clause_id) = clause.get("clause_id").and_then(Value::as_str) {
+                segments.insert(
+                    clause_id.to_string(),
+                    Value::String(extract_raw_segment_for_clause(clause, raw_text)),
+                );
+            }
+        }
+    }
+    fs::write(
+        "playbook/raw_source_segments.json",
+        serde_json::to_string_pretty(&Value::Object(segments)).unwrap_or_else(|_| "{}".to_string()),
+    )
+    .await
+    .map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write raw source segment store: {err}"),
+        )
+    })
+}
+
+fn extract_raw_segment_for_clause(clause: &Value, raw_text: &str) -> String {
+    let name = clause.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.is_empty() {
+        return raw_text.to_string();
+    }
+    let lower_raw = raw_text.to_ascii_lowercase();
+    let lower_name = name.to_ascii_lowercase();
+    if let Some(start) = lower_raw.find(&lower_name) {
+        let end = (start + 2_000).min(raw_text.len());
+        return raw_text[start..end].trim().to_string();
+    }
+    raw_text.to_string()
 }
 
 async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {
@@ -830,5 +1459,110 @@ fn canonicalize_json(value: &Value) -> Value {
         }
         Value::Array(values) => Value::Array(values.iter().map(canonicalize_json).collect()),
         _ => value.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn complete_clause() -> Value {
+        json!({
+            "clause_id": "C01",
+            "name": "Liability",
+            "positions": {
+                "preferred": "100% cap",
+                "fallback_1": "150% cap",
+                "fallback_2": "200% cap"
+            },
+            "red_line": "No uncapped liability",
+            "escalation_trigger": "unlimited liability",
+            "always_escalate": false,
+            "keywords": ["liability"],
+            "negotiation_history": [],
+            "meta": { "version": 1, "review_status": "pending", "pending_evolve": false }
+        })
+    }
+
+    #[test]
+    fn normalize_clause_adds_review_history_and_confidence_fields() {
+        let mut clause = complete_clause();
+        normalize_clause(&mut clause);
+
+        assert_eq!(clause["low_confidence"], Value::Bool(false));
+        assert_eq!(clause["history"], Value::Array(Vec::new()));
+        assert_eq!(
+            clause["meta"]["review_status"],
+            Value::String("pending".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_required_field_sets_low_confidence() {
+        let mut clause = complete_clause();
+        clause.as_object_mut().unwrap().remove("red_line");
+        normalize_clause(&mut clause);
+
+        assert_eq!(clause["low_confidence"], Value::Bool(true));
+    }
+
+    #[test]
+    fn review_sort_prioritizes_low_confidence_pending() {
+        let mut low = complete_clause();
+        low["name"] = Value::String("B".to_string());
+        low["low_confidence"] = Value::Bool(true);
+        let mut approved = complete_clause();
+        approved["name"] = Value::String("A".to_string());
+        approved["meta"]["review_status"] = Value::String("approved".to_string());
+        let mut pending = complete_clause();
+        pending["name"] = Value::String("C".to_string());
+        pending["low_confidence"] = Value::Bool(false);
+
+        let mut clauses = vec![approved, pending, low];
+        clauses.sort_by(sort_clause_review);
+
+        assert_eq!(clauses[0]["name"], Value::String("B".to_string()));
+        assert_eq!(clauses[1]["name"], Value::String("C".to_string()));
+        assert_eq!(clauses[2]["name"], Value::String("A".to_string()));
+    }
+
+    #[test]
+    fn approval_history_snapshots_prior_clause_fields() {
+        let mut clause = complete_clause();
+        append_clause_history_entry(&mut clause, "Ada", "edit");
+
+        let history = clause["history"].as_array().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["approved_by"], Value::String("Ada".to_string()));
+        assert_eq!(
+            history[0]["fields_snapshot"]["red_line"],
+            Value::String("No uncapped liability".to_string())
+        );
+    }
+
+    #[test]
+    fn partial_merge_updates_nested_fields_without_replacing_siblings() {
+        let mut clause = complete_clause();
+        deep_merge(
+            &mut clause,
+            &json!({ "positions": { "preferred": "50% cap" }}),
+        );
+
+        assert_eq!(
+            clause["positions"]["preferred"],
+            Value::String("50% cap".to_string())
+        );
+        assert_eq!(
+            clause["positions"]["fallback_1"],
+            Value::String("150% cap".to_string())
+        );
+    }
+
+    #[test]
+    fn rust_pdf_fallback_extracts_text_without_pdftotext_binary() {
+        let pdf_bytes = include_bytes!("../../../Playbook.pdf");
+        let extracted = extract_pdf_text_from_bytes(pdf_bytes).expect("PDF text fallback works");
+
+        assert!(extracted.len() > 100);
     }
 }

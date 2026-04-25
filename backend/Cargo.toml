@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 axum = { version = "0.8.1", features = ["multipart"] }
-tokio = { version = "1.44.2", features = ["fs", "io-util", "macros", "process", "rt-multi-thread"] }
+tokio = { version = "1.44.2", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "time"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 chrono = { version = "0.4.42", default-features = true, features = ["clock"] }
@@ -14,3 +14,4 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 utoipa = "5.3.1"
 utoipa-swagger-ui = { version = "9.0.2", features = ["axum"] }
+pdf-extract = "0.10.0"

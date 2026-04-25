@@ -1,8 +1,19 @@
+pub mod email;
+pub mod evolve;
 pub mod playbook;
 pub mod question;
 
-pub use playbook::{get_playbook_history, patch_playbook, post_playbook};
-pub use question::get_question;
+pub use email::{
+    approve_email_queue, get_email_queue, ingest_email, reject_email_queue,
+    run_email_processing_loop,
+};
+pub use evolve::{approve_evolve, get_evolve, reject_evolve, run_evolve_analysis};
+pub use playbook::{
+    approve_playbook_clause, get_clause_history, get_playbook, get_playbook_clause,
+    get_playbook_history, get_playbook_review, patch_playbook, patch_playbook_clause,
+    post_playbook, restore_clause_version,
+};
+pub use question::{get_question, post_question};
 use utoipa::OpenApi;
 
 #[derive(OpenApi)]
@@ -10,12 +21,29 @@ use utoipa::OpenApi;
     paths(
         crate::routes::playbook::post_playbook,
         crate::routes::playbook::patch_playbook,
+        crate::routes::playbook::get_playbook,
+        crate::routes::playbook::get_playbook_clause,
+        crate::routes::playbook::get_playbook_review,
+        crate::routes::playbook::patch_playbook_clause,
+        crate::routes::playbook::approve_playbook_clause,
+        crate::routes::playbook::get_clause_history,
+        crate::routes::playbook::restore_clause_version,
         crate::routes::playbook::get_playbook_history,
-        crate::routes::question::get_question
+        crate::routes::question::get_question,
+        crate::routes::question::post_question,
+        crate::routes::evolve::get_evolve,
+        crate::routes::evolve::approve_evolve,
+        crate::routes::evolve::reject_evolve,
+        crate::routes::email::ingest_email,
+        crate::routes::email::get_email_queue,
+        crate::routes::email::approve_email_queue,
+        crate::routes::email::reject_email_queue
     ),
     tags(
         (name = "Playbook", description = "Playbook ingestion and update endpoints"),
-        (name = "Question", description = "Question answering endpoint")
+        (name = "Question", description = "Question answering endpoint"),
+        (name = "Evolve", description = "Playbook evolution suggestions"),
+        (name = "Email", description = "Email negotiation ingest and review queue")
     )
 )]
 pub struct ApiDoc;

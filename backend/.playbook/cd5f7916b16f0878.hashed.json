@@ -1,0 +1,212 @@
+[
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-01",
+    "escalation_trigger": "12802b1dd7462dc5",
+    "keywords": "c65a472acbba7236",
+    "meta": "b528fc2201e1b3c3",
+    "name": "4c199705c0270ebb",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "68a567123f7741e5",
+      "fallback_2": "b8207cfd9183a14c",
+      "preferred": "82cee566f703f667"
+    },
+    "red_line": "e907000fef5cdf5b"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-02",
+    "escalation_trigger": "55c0d785656b82d0",
+    "keywords": "b4a2576b84a80c95",
+    "meta": "b528fc2201e1b3c3",
+    "name": "bb2ce377ded6c407",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "06b63719d2009b8c",
+      "fallback_2": "7359a5fc630673cf",
+      "preferred": "7394a518c8455654"
+    },
+    "red_line": "ff16c752aa3d1637"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-03",
+    "escalation_trigger": "e15499588194bf72",
+    "keywords": "060f27e17e801b9f",
+    "meta": "b528fc2201e1b3c3",
+    "name": "7d485346468a528e",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "34a66c53ed56e247",
+      "fallback_2": "faabfb103bef57dd",
+      "preferred": "64bbf50a829f8aaf"
+    },
+    "red_line": "1a8e132f1635452d"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-04",
+    "escalation_trigger": "0d96531e9eb6d82f",
+    "keywords": "39ca42472a6cc7a4",
+    "meta": "b528fc2201e1b3c3",
+    "name": "ad9b41aee0083b80",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "984c6abf29bdfff5",
+      "fallback_2": "ad749dd5b3f60d1f",
+      "preferred": "d8b0c9998c958212"
+    },
+    "red_line": "ac40f0276b26f73a"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-05",
+    "escalation_trigger": "a586c44fb3c1d047",
+    "keywords": "bc04cc8ed980347e",
+    "meta": "b528fc2201e1b3c3",
+    "name": "84e9ea0b132c2568",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "75a3ce8b8791917a",
+      "fallback_2": "870f018b3818ca35",
+      "preferred": "9a6603677c2bdbe8"
+    },
+    "red_line": "f0cf09fe1fc57df7"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-06",
+    "escalation_trigger": "1129b31666f06cdc",
+    "keywords": "47f0965f14173b29",
+    "meta": "b528fc2201e1b3c3",
+    "name": "f1a09622438fa9cd",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "55a9ec1059d12008",
+      "fallback_2": "48926cae6554be56",
+      "preferred": "4d8ca084a0ed9d28"
+    },
+    "red_line": "2a283bda3c4c99fb"
+  },
+  {
+    "always_escalate": "5b5c98ef514dbfa5",
+    "clause_id": "NDA-07",
+    "escalation_trigger": "e3dcd0c0051ef4d2",
+    "keywords": "24676d2bd17badb7",
+    "meta": "b528fc2201e1b3c3",
+    "name": "b36297b8e4aa8ee9",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "16be908aabacc24c",
+      "fallback_2": "a061b05f60f04416",
+      "preferred": "85774d4974737cd5"
+    },
+    "red_line": "7f34f8721766632c"
+  },
+  {
+    "always_escalate": "5b5c98ef514dbfa5",
+    "clause_id": "NDA-08",
+    "escalation_trigger": "b69259d979f92c9b",
+    "keywords": "c807898784a69805",
+    "meta": "b528fc2201e1b3c3",
+    "name": "b98276293792b190",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "136cacfd5aff1f11",
+      "fallback_2": "484cdde0f7512481",
+      "preferred": "3bc6442ed846c4aa"
+    },
+    "red_line": "0f06873744f32a59"
+  },
+  {
+    "always_escalate": "5b5c98ef514dbfa5",
+    "clause_id": "NDA-09",
+    "escalation_trigger": "a2d5c04ec38abe2a",
+    "keywords": "aa9725dcf06ab80b",
+    "meta": "b528fc2201e1b3c3",
+    "name": "1a3e7d0973ad48b6",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "b5e8caee09db89db",
+      "fallback_2": "8f5121ef09dd7ae4",
+      "preferred": "ba94087231f6d547"
+    },
+    "red_line": "fc053dac2aff4bd9"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-10",
+    "escalation_trigger": "745f98e75ce4b6a8",
+    "keywords": "e44189ab2fc740df",
+    "meta": "b528fc2201e1b3c3",
+    "name": "07203d397b787d4d",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "2f92abcb1f293a84",
+      "fallback_2": "54c3cff233840876",
+      "preferred": "7b8756190422dd2b"
+    },
+    "red_line": "403efe4a582d3e4f"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-11",
+    "escalation_trigger": "314b2e0d352b90ab",
+    "keywords": "16e31ade3538db73",
+    "meta": "b528fc2201e1b3c3",
+    "name": "19b18c2afa22974d",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "7758a8882a07a273",
+      "fallback_2": "7b25c9e2abe5a190",
+      "preferred": "61b21cc0b16adf08"
+    },
+    "red_line": "614c6147e091891e"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-12",
+    "escalation_trigger": "bce44af397df58cf",
+    "keywords": "2517232c542122cb",
+    "meta": "b528fc2201e1b3c3",
+    "name": "1d04ec4b4f15ccc3",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "2ca38c54d14014ec",
+      "fallback_2": "8487478fbbcf6891",
+      "preferred": "160de439b8fb902a"
+    },
+    "red_line": "0442eb42f3965d6c"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-13",
+    "escalation_trigger": "fcb20f61d3938d9b",
+    "keywords": "5c5518ea244940af",
+    "meta": "b528fc2201e1b3c3",
+    "name": "b6ae9ba65678b9c2",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "972f57d283b1a51f",
+      "fallback_2": "f0a42476313eb1ff",
+      "preferred": "3d1d9e8d67b88e3c"
+    },
+    "red_line": "953f3d6f2e9c913f"
+  },
+  {
+    "always_escalate": "b5fae2c14238b978",
+    "clause_id": "NDA-14",
+    "escalation_trigger": "bbb7bb35032d4a4e",
+    "keywords": "120d445458327d38",
+    "meta": "b528fc2201e1b3c3",
+    "name": "870c3c71c6b98c02",
+    "negotiation_history": [],
+    "positions": {
+      "fallback_1": "7e1a07e8b8a771ff",
+      "fallback_2": "d352d9741787e671",
+      "preferred": "d21daacf9dfc0c82"
+    },
+    "red_line": "28d1c05a0dfa91b8"
+  }
+]

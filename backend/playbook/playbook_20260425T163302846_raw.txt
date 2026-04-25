@@ -1,0 +1,457 @@
+NDA NEGOTIATION PLAYBOOK
+A Practical Guide to Reviewing and Negotiating Non-Disclosure Agreements
+​
+Classification: For Hackathon Use Only — Synthetic Data​
+Date: April 2026
+
+Introduction
+When entering business discussions with potential partners, suppliers, or customers,
+it is common practice to exchange confidential information under the protection of a
+Non-Disclosure Agreement ("NDA"). Counterparties will frequently present their own
+standard NDA and request that it be signed before discussions proceed.
+While most NDAs contain largely standard provisions, they may also include clauses
+that create unacceptable risk, impose disproportionate obligations, or fail to
+adequately protect both parties' interests. This playbook provides practical guidance
+for reviewing, assessing, and negotiating NDAs received from counterparties.
+This playbook identifies fourteen key clauses commonly found in NDAs and, for
+each, outlines:
+●​
+
+Why it matters — the business rationale
+
+●​
+
+What to watch for — common problems
+
+●​
+
+Recommended positions — from preferred to acceptable fallbacks
+
+●​
+
+When to escalate — red lines that require senior review
+
+How to Use This Playbook
+1.​ Receive a counterparty's NDA or a marked-up version of our organization's
+standard NDA.
+2.​ Review it against the 14 clauses below
+3.​ Identify any deviations from preferred positions
+4.​ Negotiate using the recommended positions and fallbacks
+5.​ Escalate if a red line is triggered and no fallback is acceptable
+6.​ Document the outcome to help this playbook evolve over time
+
+Clause 1: Type of NDA (Unilateral vs. Bilateral)
+Why It Matters:​
+An NDA can be either unilateral (protecting only one party's information) or
+bilateral/mutual (protecting both parties' information). The type of NDA determines
+whether our organization's information is protected when shared during discussions.
+What to Watch For:​
+Counterparties sometimes present a unilateral NDA that protects only their
+information. This means any information you share during discussions — even
+incidentally — has no contractual protection. Unilateral NDAs also tend to contain
+more aggressive provisions (penalties, IP claims) because they are drafted entirely
+from the disclosing party's perspective.
+Recommended Positions:
+Preferred
+Bilateral (mutual) NDA — both parties' information is equally protected
+Fallback 1
+If the counterparty insists on a unilateral NDA, propose converting it to bilateral by
+mirroring the obligations
+Fallback 2
+Accept a unilateral NDA only if our organization is the sole disclosing party (i.e., you
+are the beneficiary)
+
+🔴 Red Line
+
+Never accept a unilateral NDA where our organization is the receiving party only,
+unless no confidential information will flow from our side under any circumstances
+Escalation Trigger: If the counterparty refuses to make the NDA bilateral and our
+organization will be sharing information, escalate to senior legal.
+
+Clause 2: Marking of Confidential Information
+Why It Matters:​
+The way confidential information is identified determines what is actually protected —
+and what obligations the receiving party bears. If all information exchanged is
+automatically deemed confidential, the burden on the recipient becomes
+unmanageable.
+
+What to Watch For:​
+Some NDAs define "Confidential Information" as any and all information exchanged
+between the parties, without any requirement to mark or identify it. This creates an
+unreasonable compliance burden because every piece of communication — even
+trivial exchanges — must be treated as confidential.
+Recommended Positions:
+Preferred
+Confidential information must be marked as "Confidential" at the time of disclosure.
+Oral disclosures must be confirmed in writing within a defined period (e.g., 30 days)
+Fallback 1
+Information is confidential if marked OR if its confidential nature would be evident to a
+reasonable person
+Fallback 2
+All information is deemed confidential, but with a practical mechanism for the
+disclosing party to designate specific items as non-confidential
+
+🔴 Red Line
+
+Reject any definition that treats all information as confidential with no marking
+mechanism and no reasonable-person standard
+Escalation Trigger: If the counterparty insists that all information is confidential with
+no exceptions or marking process, escalate.
+
+Clause 3: Exceptions to Confidential Information
+Why It Matters:​
+Standard exceptions protect the receiving party from being held liable for information
+it already knew, independently developed, or received from other legitimate sources.
+Without these exceptions, a large, diversified organization could inadvertently breach
+the NDA simply by using knowledge it already possessed.
+What to Watch For:​
+Some NDAs omit one or more standard exceptions — particularly the "independently
+developed" exception. For large organizations with multiple business units
+conducting parallel R&D, this omission creates significant risk.
+Recommended Positions:
+Preferred
+
+All four standard exceptions must be included: (i) publicly available information; (ii)
+already in recipient's possession; (iii) received from a third party without restriction;
+(iv) independently developed without use of confidential information
+Fallback 1
+Accept three of four exceptions if the missing one poses low practical risk given the
+specific engagement
+Fallback 2
+Accept modified language (e.g., requiring written evidence of prior possession)
+provided all four categories are conceptually covered
+
+🔴 Red Line
+
+Never accept an NDA with fewer than three standard exceptions. The "independently
+developed" exception is critical for diversified organizations
+Escalation Trigger: If the "independently developed" exception is missing and
+cannot be added, escalate.
+
+Clause 4: Permitted Recipients — Disclosure to Non-Contracting Parties
+Why It Matters:​
+Modern business operations require sharing information with affiliates, subsidiaries,
+consultants, subcontractors, and advisors. If the NDA restricts disclosure only to the
+signatory's direct employees, it may be impossible to fulfill the Purpose without
+breaching the agreement.
+What to Watch For:​
+Some NDAs prohibit any disclosure to third parties, or require the disclosing party's
+prior written consent for each instance of sharing. This is operationally impractical,
+especially for organizations that rely on affiliated entities, external advisors, or
+contractors.
+Recommended Positions:
+Preferred
+Permitted disclosure to employees, affiliates, agents, advisors, and contractors on a
+need-to-know basis, provided they are bound by equivalent confidentiality obligations
+Fallback 1
+Permitted disclosure to employees and affiliates only, with prior written notice (not
+consent) required for external advisors and contractors
+Fallback 2
+
+Permitted disclosure with prior written consent, provided that consent shall not be
+unreasonably withheld or delayed
+
+🔴 Red Line
+
+Reject any NDA that limits disclosure exclusively to named individuals or requires
+consent for sharing with affiliated entities
+Escalation Trigger: If the NDA does not permit sharing with affiliates or advisors
+under any circumstances, escalate.
+
+Clause 5: Return or Destruction of Routine Backup Copies
+Why It Matters:​
+Organizations routinely create backup copies of data as part of standard IT
+operations, and certain records must be retained under applicable laws and
+regulations. An NDA that requires the return or destruction of all copies — without
+exception — creates an impossible compliance situation.
+What to Watch For:​
+Some NDAs require the return or destruction of "all copies, in any form" without
+exempting routine IT backups or legally mandated archives. Compliance with such a
+clause may be technically impossible or illegal.
+Recommended Positions:
+Preferred
+Return or destruction upon request, with explicit exemptions for: (a) routine IT backup
+copies, and (b) copies required to be retained under applicable law — both of which
+remain subject to ongoing confidentiality obligations
+Fallback 1
+Return or destruction upon request, with an exemption for legally required copies
+only (no explicit IT backup exemption, but a general "commercially reasonable
+efforts" standard for destruction)
+Fallback 2
+Return or destruction upon request with certification, but with a reasonable timeframe
+(e.g., 60 days) to comply
+
+🔴 Red Line
+
+Reject any clause requiring immediate destruction of all copies with no exemptions —
+this is technically and legally impossible to guarantee
+
+Escalation Trigger: If the counterparty insists on destruction of all copies including
+backups with written certification, escalate.
+
+Clause 6: Liability for Correctness of Confidential Information
+Why It Matters:​
+An NDA typically facilitates a preliminary assessment of a potential business
+relationship. It is not the appropriate vehicle for warranties about the accuracy of
+shared information. However, if one party provides materially incorrect information,
+the other party could make poor business decisions based on it.
+What to Watch For:​
+Some NDAs include warranties that all disclosed information is accurate, complete,
+and current. This creates significant liability exposure for the disclosing party,
+particularly at an early-stage evaluation where information may be preliminary or
+incomplete.
+Recommended Positions:
+Preferred
+Information provided "AS IS" — no warranty of accuracy, completeness, or fitness for
+purpose. No liability for damages arising from use of or reliance on the information
+Fallback 1
+No warranty of accuracy, but the disclosing party represents that it has disclosed
+information in good faith
+Fallback 2
+Limited warranty that the disclosing party is not aware of any material inaccuracies,
+but with no liability for unintentional errors
+
+🔴 Red Line
+
+Reject any clause requiring a full warranty of accuracy with associated liability — this
+is inappropriate for an NDA
+Escalation Trigger: If the counterparty insists on accuracy warranties backed by
+indemnification, escalate.
+
+Clause 7: Contractual Penalty for Breach of Confidentiality
+Why It Matters:​
+Some NDAs impose a fixed monetary penalty for any breach of confidentiality,
+regardless of whether actual damages occurred. Such penalties can be
+
+disproportionate and create significant financial risk, especially when the definition of
+"breach" is broad.
+What to Watch For:​
+Contractual penalty clauses are more common in unilateral NDAs. They may specify
+a fixed sum per breach (or per incident), sometimes in very large amounts, and may
+be cumulative with other remedies (damages, injunctive relief).
+Recommended Positions:
+Preferred
+No contractual penalty clause. Remedies should be limited to actual damages proven
+by the aggrieved party
+Fallback 1
+Accept a penalty clause only if: (a) the burden of proof for the breach remains with
+the disclosing party, (b) the penalty amount is commercially reasonable and
+proportionate, and (c) the penalty is the sole monetary remedy (not cumulative with
+damages)
+Fallback 2
+Accept a penalty clause with a cap that is proportionate to the value of the
+engagement, and only for willful or grossly negligent breaches
+
+🔴 Red Line
+
+Reject any uncapped penalty, any penalty that applies regardless of fault, or any
+penalty that is cumulative with unlimited damages
+Escalation Trigger: Any contractual penalty clause should be reviewed by senior
+legal before acceptance.
+
+Clause 8: Other Liabilities (Indemnification, Limitation of Liability)
+Why It Matters:​
+The liability framework in an NDA determines the financial exposure in case of
+breach. While some level of liability is appropriate to give the NDA teeth, overly broad
+indemnification clauses or the inclusion of consequential/punitive damages can
+create disproportionate risk.
+What to Watch For:​
+Some NDAs include broad indemnification clauses requiring one party to hold the
+other harmless against "any and all claims, damages, losses, costs, and expenses"
+— including indirect, consequential, special, and punitive damages. Others may
+
+attempt to limit the disclosing party's liability while leaving the receiving party's liability
+unlimited.
+Recommended Positions:
+Preferred
+No specific indemnification clause in the NDA. Liability governed by applicable law
+(which generally provides for unlimited liability for breach)
+Fallback 1
+Accept a reasonable limitation of liability (e.g., exemption for slight negligence) that
+applies equally to both parties
+Fallback 2
+Accept an indemnification clause limited to direct damages only, with a reasonable
+cap, and excluding consequential, indirect, special, and punitive damages
+
+🔴 Red Line
+
+Reject any one-sided indemnification, any inclusion of punitive or consequential
+damages, or any indemnity that extends to third-party claims unrelated to the NDA
+Escalation Trigger: Any indemnification clause or liability provision that goes beyond
+standard statutory liability should be escalated.
+
+Clause 9: Intellectual Property Rights (Including Know-How)
+Why It Matters:​
+When confidential information is exchanged — particularly between engineering or
+R&D teams — new ideas, inventions, or improvements may arise. The NDA must be
+clear that sharing information does not transfer ownership of, or grant licenses to, any
+intellectual property.
+What to Watch For:​
+Some NDAs include clauses that grant the receiving party a license to use the
+disclosed IP, or that assign ownership of any jointly developed IP to one party. Others
+may be silent on IP, creating ambiguity that could be exploited later.
+Recommended Positions:
+Preferred
+Explicit statement that no license, right, or interest in any IP is granted or implied.
+Disclosure does not constitute a transfer of ownership. IP matters to be addressed in
+a separate, subsequent agreement if cooperation proceeds
+Fallback 1
+
+No license granted, with an acknowledgment that any jointly created IP during the
+NDA period will be addressed in a separate agreement to be negotiated in good faith
+Fallback 2
+No license granted; each party retains ownership of its pre-existing IP; joint
+inventions to be jointly owned with each party free to exploit independently
+
+🔴 Red Line
+
+Reject any clause that transfers IP ownership, grants an irrevocable license, or
+assigns rights to inventions or know-how arising from the information exchange
+Escalation Trigger: Any IP assignment, license grant, or joint ownership clause must
+be escalated to IP counsel.
+
+Clause 10: Non-Solicitation of Employees
+Why It Matters:​
+Some NDAs include clauses prohibiting one or both parties from soliciting or hiring
+the other party's employees. While the intent may be reasonable, broadly worded
+non-solicitation clauses can create liability even when an employee applies on their
+own initiative or is hired by a department unaware of the NDA.
+What to Watch For:​
+Non-solicitation clauses that are broadly worded (covering all employees, not just
+those involved in the Purpose), that extend for long periods, or that are accompanied
+by contractual penalties.
+Recommended Positions:
+Preferred
+No non-solicitation clause in the NDA. Employment matters should not be governed
+by a confidentiality agreement
+Fallback 1
+Accept a non-solicitation clause limited to: (a) direct, active solicitation only (not
+unsolicited applications); (b) employees directly involved in the Purpose; (c) duration
+of the NDA term only
+Fallback 2
+Accept a broader non-solicitation clause provided there is no contractual penalty and
+the clause does not apply to employees who apply on their own initiative
+
+🔴 Red Line
+
+Reject any non-solicitation clause that applies to unsolicited applications, covers all
+employees regardless of involvement, or includes a contractual penalty
+Escalation Trigger: Any non-solicitation clause with a penalty should be escalated.
+
+Clause 11: Contract Term and Confidentiality Period
+Why It Matters:​
+Two distinct timeframes must be considered: (1) the term of the NDA itself (during
+which information is exchanged), and (2) the confidentiality period (during which
+disclosed information must be kept confidential). These should be clearly defined and
+separated.
+What to Watch For:​
+Some NDAs link the confidentiality period to the term of the agreement, or impose
+perpetual confidentiality obligations. Perpetual obligations are operationally
+unmanageable and create indefinite compliance burdens.
+Recommended Positions:
+Preferred
+NDA term of 2–3 years (with option to terminate on notice). Confidentiality period of 5
+years from the date of each individual disclosure, surviving termination of the NDA
+Fallback 1
+Confidentiality period of 3–7 years from disclosure. Shorter periods acceptable for
+less sensitive information; longer periods for trade secrets
+Fallback 2
+Confidentiality period tied to the NDA term plus a fixed survival period (e.g., 3 years
+after expiration/termination)
+
+🔴 Red Line
+
+Reject perpetual or indefinite confidentiality obligations. Reject any structure where
+the confidentiality period expires upon termination of the NDA (leaving disclosed
+information unprotected)
+Escalation Trigger: If the counterparty insists on perpetual confidentiality or a
+confidentiality period shorter than 3 years, escalate.
+
+Clause 12: Choice of Law (Governing Law)
+Why It Matters:​
+The governing law determines how the NDA will be interpreted and enforced. It also
+
+often sets a precedent for the governing law of any subsequent commercial
+agreement. Each party naturally prefers its own jurisdiction's laws.
+What to Watch For:​
+Counterparties will typically impose their own law. In cross-border NDAs, this can
+create disadvantages if the chosen law is unfamiliar, unpredictable, or materially
+different from our own jurisdiction's approach to confidentiality and IP protection.
+Recommended Positions:
+Preferred
+Governing law of our own jurisdiction
+Fallback 1
+Governing law of a neutral third jurisdiction that is well-established, commercially
+sophisticated, and similar to our own (e.g., Swiss law for European parties, English
+law for international agreements)
+Fallback 2
+Accept the counterparty's governing law if it is a well-established commercial
+jurisdiction and the NDA is otherwise balanced
+
+🔴 Red Line
+
+Reject governing law of jurisdictions with unpredictable legal systems, weak IP
+protection, or where enforcement of confidentiality obligations is uncertain
+Escalation Trigger: If the proposed governing law is from a jurisdiction outside of
+our organization's country of incorporation or primary place of business, escalate for
+assessment.
+
+Clause 13: Dispute Resolution and Language of the Contract
+Why It Matters:​
+How disputes are resolved affects the confidentiality of the proceedings themselves.
+Court proceedings are typically public, which means confidential information may be
+exposed during litigation. The language of proceedings also matters — translations
+are costly and can introduce errors.
+What to Watch For:​
+NDAs that designate ordinary courts (especially in the counterparty's jurisdiction) as
+the dispute resolution forum. Public court proceedings are inherently risky for
+disputes involving confidential information.
+Recommended Positions:
+
+Preferred
+International arbitration (e.g., ICC Rules) with a neutral seat, conducted in English.
+Explicit carve-out allowing either party to seek injunctive relief from ordinary courts
+Fallback 1
+Arbitration under recognized institutional rules (e.g., LCIA, SIAC, DIS) with a neutral
+seat
+Fallback 2
+Ordinary courts of a neutral jurisdiction, provided the NDA includes provisions for
+confidential treatment of proceedings
+
+🔴 Red Line
+
+Reject exclusive jurisdiction of the counterparty's local courts with no arbitration
+option, especially in cross-border agreements
+Escalation Trigger: If the NDA provides for ordinary courts in the counterparty's
+jurisdiction with no alternative, escalate.
+
+Clause 14: Signatures and Authority to Sign
+Why It Matters:​
+An NDA is only binding if signed by individuals who are legally authorized to
+represent their respective organizations. If a signatory lacks authority, the NDA may
+be invalid, leaving disclosed information unprotected.
+What to Watch For:​
+Counterparties sometimes present NDAs signed by individuals whose authority is
+unclear (e.g., a project manager rather than a corporate officer). Additionally, our own
+internal signing authority rules must be followed.
+Recommended Positions:
+Preferred
+Both parties sign through duly authorized representatives with verified signing
+authority. For our organization, follow internal policies on required number of
+signatories and authority levels
+Fallback 1
+Accept electronic signatures via established e-signature platforms, provided the
+counterparty confirms the signatory's authority in writing
+Fallback 2
+
+Accept a single signatory from the counterparty if they provide evidence of signing
+authority (e.g., power of attorney, board resolution)
+
+🔴 Red Line
+
+Do not execute any NDA where the counterparty's signatory authority cannot be
+verified
+Escalation Trigger: If there is any doubt about the counterparty's signatory authority,
+escalate before execution.
+
+

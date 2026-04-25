@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ChatProvider } from "./context/ChatContext";
 import SignInView from "../components/SignInView";
@@ -46,11 +46,37 @@ function AppShell({ refreshKey }: { refreshKey: number }) {
 
 export default function Home() {
   const [uploadComplete, setUploadComplete] = useState(false);
+  const [checkingPlaybookReady, setCheckingPlaybookReady] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function checkPlaybookReady() {
+      try {
+        const res = await fetch("/api/playbook/history");
+        if (!cancelled && res.ok) {
+          setUploadComplete(true);
+        }
+      } catch {
+        // If history check fails, keep upload modal flow enabled.
+      } finally {
+        if (!cancelled) {
+          setCheckingPlaybookReady(false);
+        }
+      }
+    }
+
+    checkPlaybookReady();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <>
-      {!uploadComplete && (
+      {!checkingPlaybookReady && !uploadComplete && (
         <PlaybookUploadModal
           onUploadComplete={() => {
             setUploadComplete(true);

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Lawyer notification on pending review item
-*(status: skipped — out of scope for hackathon build)*
+For the hackathon build, the system SHALL skip external lawyer notifications; lawyers review pending items from the dashboard.
 
 When an extracted outcome is queued for review, the system SHALL notify the lawyer via email or Slack with a direct link to the pending item.
 

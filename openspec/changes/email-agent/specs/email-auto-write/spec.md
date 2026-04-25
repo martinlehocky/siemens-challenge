@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Auto-write high-confidence extractions
-*(status: skipped — all extractions go through lawyer review)*
+For the hackathon build, the system SHALL skip this behavior and route all extractions through lawyer review.
 
 The system SHALL automatically write high-confidence extracted outcomes to `negotiation_history` without requiring lawyer approval.
 

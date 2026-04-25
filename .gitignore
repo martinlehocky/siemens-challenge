@@ -38,3 +38,6 @@ next-env.d.ts
 backend/target/*
 backend/playbook/
 backend/.playbook/
+.codex/
+email_queue.json
+evolve_suggestions.json

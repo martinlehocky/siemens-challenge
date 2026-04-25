@@ -34,8 +34,8 @@ console.log("");
 console.log("If the manifest checks pass but Word still does not show Livebook:");
 console.log("1. Keep npm run live running.");
 console.log("2. Fully quit Word.");
-console.log("3. Reopen Word and check Insert > Add-ins > My Add-ins.");
-console.log("4. If it is still missing, clear Word's Office/Wef cache and run npm run sideload.");
+console.log("3. Reopen Word and check Home > Add-ins > My Add-ins.");
+console.log("4. If it is still missing, run npm run reset-word-cache && npm run sideload.");
 
 function checkManifestSource() {
   const hasWordHost = manifest.includes('<Host Name="Document"');

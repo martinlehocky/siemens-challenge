@@ -31,6 +31,14 @@ To diagnose why Word does not show the add-in:
 npm run doctor
 ```
 
+If `doctor` passes but Word still hides the add-in, close Word and clear the
+Word add-in caches:
+
+```bash
+npm run reset-word-cache
+npm run sideload
+```
+
 ## Word Sideloading
 
 ```bash

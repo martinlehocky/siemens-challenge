@@ -3,7 +3,6 @@ import type {
   ChatTurn,
   CreateEscalationResponse,
   PlaybookClause,
-  PlaybookSummary,
   QuestionResponse,
   TabularReviewSession,
 } from "./types";
@@ -43,13 +42,9 @@ interface BackendQuestionAnswer {
 
 export async function askLivebook(input: {
   question: string;
-  selectedText: string | null;
   audience: Audience;
   history: ChatTurn[];
 }): Promise<QuestionResponse> {
-  const selectedContext = input.selectedText
-    ? `\n\nWord document context:\n${input.selectedText}`
-    : "";
   const audienceContext =
     input.audience === "lawyer"
       ? "\n\nAnswer for a lawyer and make the grounding auditable."
@@ -57,7 +52,7 @@ export async function askLivebook(input: {
   const answer = await requestJson<BackendQuestionAnswer>("/question", {
     method: "POST",
     body: JSON.stringify({
-      q: `${input.question}${selectedContext}${audienceContext}`,
+      q: `${input.question}${audienceContext}`,
       history: input.history,
     }),
   });
@@ -138,17 +133,6 @@ export async function applyReviewInsights(input: {
       body: JSON.stringify({ include_low_confidence: input.includeLowConfidence }),
     },
   );
-}
-
-export async function loadPlaybookData(): Promise<{
-  clauses: PlaybookClause[];
-  playbooks: PlaybookSummary[];
-}> {
-  const [clauses, playbooks] = await Promise.all([
-    requestJson<PlaybookClause[]>("/playbook"),
-    requestJson<PlaybookSummary[]>("/playbooks"),
-  ]);
-  return { clauses, playbooks };
 }
 
 export async function loadPlaybookClause(clauseId: string): Promise<PlaybookClause> {

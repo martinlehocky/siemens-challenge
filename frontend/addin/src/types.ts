@@ -40,15 +40,6 @@ export interface PlaybookClause {
   };
 }
 
-export interface PlaybookSummary {
-  id: string;
-  name: string;
-  playbook_type: string;
-  party_name: string;
-  law_type?: string;
-  clause_count: number;
-}
-
 export interface TabularReviewSession {
   session_id: string;
   created_at: string;

@@ -4,7 +4,6 @@ import {
   createEscalation,
   listReviewSessions,
   loadPlaybookClause,
-  loadPlaybookData,
   reviewContractText,
 } from "./api";
 import {
@@ -16,13 +15,12 @@ import {
 import type {
   ChatTurn,
   PlaybookClause,
-  PlaybookSummary,
   QuestionResponse,
   TabularReviewRow,
   TabularReviewSession,
 } from "./types";
 
-type Tab = "review" | "ask" | "playbook" | "evolve";
+type Tab = "review" | "ask" | "evolve";
 type Status = "idle" | "loading" | "success" | "error";
 type ContractSource = "selection" | "document";
 
@@ -40,16 +38,6 @@ interface State {
   escalationReason: string;
   escalationStatus: Status;
   escalationNotice: string;
-  playbookClauses: PlaybookClause[];
-  playbooks: PlaybookSummary[];
-  selectedClauseId: string | null;
-  selectedClause: PlaybookClause | null;
-  playbookStatus: Status;
-  playbookSearch: string;
-  activePlaybookId: string;
-  activeLawType: string;
-  activePartyName: string;
-  activeClauseType: string;
   reviewSessions: TabularReviewSession[];
   reviewSession: TabularReviewSession | null;
   reviewStatus: Status;
@@ -79,16 +67,6 @@ const state: State = {
   escalationReason: "",
   escalationStatus: "idle",
   escalationNotice: "",
-  playbookClauses: [],
-  playbooks: [],
-  selectedClauseId: null,
-  selectedClause: null,
-  playbookStatus: "idle",
-  playbookSearch: "",
-  activePlaybookId: "all",
-  activeLawType: "all",
-  activePartyName: "all",
-  activeClauseType: "all",
   reviewSessions: [],
   reviewSession: null,
   reviewStatus: "idle",
@@ -132,7 +110,6 @@ function render() {
       <nav class="tabs" aria-label="Livebook modes">
         ${tabButton("review", "Review", "check")}
         ${tabButton("ask", "Ask", "message")}
-        ${tabButton("playbook", "Playbook", "book")}
         ${tabButton("evolve", "Evolve", "branch")}
       </nav>
       ${
@@ -160,7 +137,6 @@ function tabButton(tab: Tab, label: string, iconName: string) {
 function panelHtml() {
   if (state.activeTab === "review") return reviewPanel();
   if (state.activeTab === "ask") return askPanel();
-  if (state.activeTab === "playbook") return playbookPanel();
   return evolvePanel();
 }
 
@@ -257,13 +233,6 @@ function askPanel() {
           <p class="eyebrow">Livebook Chat</p>
           <h2>Ask about the contract</h2>
         </div>
-        <button class="icon-button" type="button" data-action="read-selection" title="Read Word selection">
-          ${icon("clipboard")}
-        </button>
-      </div>
-      <div class="selection-box">
-        <span>Word context</span>
-        <p>${escapeHtml(state.selectedText || state.contractText || "No Word context loaded.")}</p>
       </div>
       <form class="question-form" data-form="ask">
         <label for="question">Question</label>
@@ -314,91 +283,6 @@ function answerCard(answer: QuestionResponse) {
       }
       ${state.escalationNotice ? `<div class="success-box">${icon("success")}<span>${escapeHtml(state.escalationNotice)}</span></div>` : ""}
       ${groundingHtml(answer.grounding)}
-    </article>
-  `;
-}
-
-function playbookPanel() {
-  const clauses = filteredClauses();
-  const selectedClause =
-    state.selectedClause ??
-    clauses.find((clause) => clause.clause_id === state.selectedClauseId) ??
-    null;
-  return `
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">Playbook Rules</p>
-          <h2>Approved fields</h2>
-        </div>
-        <button class="icon-button" type="button" data-action="load-playbook" title="Reload playbook">
-          ${state.playbookStatus === "loading" ? icon("loader", "spin") : icon("refresh")}
-        </button>
-      </div>
-      <div class="filter-stack">
-        <input class="search-input" id="playbookSearch" value="${escapeAttr(state.playbookSearch)}" placeholder="Search clauses, positions, red lines, keywords..." />
-        <select id="activePlaybookId" class="select-input">
-          ${option("all", "All playbooks", state.activePlaybookId)}
-          ${state.playbooks.map((playbook) => option(playbook.id, `${playbook.name} (${playbook.law_type ?? "General Commercial"})`, state.activePlaybookId)).join("")}
-        </select>
-        <select id="activeLawType" class="select-input">
-          ${option("all", "All Siemens law domains", state.activeLawType)}
-          ${unique(state.playbookClauses.map((clause) => clause.law_type)).map((value) => option(value, value, state.activeLawType)).join("")}
-        </select>
-        <select id="activePartyName" class="select-input">
-          ${option("all", "All opposite parties", state.activePartyName)}
-          ${unique(state.playbookClauses.map((clause) => clause.party_name)).map((value) => option(value, value, state.activePartyName)).join("")}
-        </select>
-        <select id="activeClauseType" class="select-input">
-          ${option("all", "All clause types", state.activeClauseType)}
-          ${unique(state.playbookClauses.map((clause) => clause.clause_type || clause.name)).map((value) => option(value, value, state.activeClauseType)).join("")}
-        </select>
-      </div>
-      <div class="meta-line">${state.playbookStatus === "loading" ? "Loading playbooks..." : `${clauses.length} of ${state.playbookClauses.length} clauses`}</div>
-      ${
-        state.playbookStatus === "idle"
-          ? `<button class="secondary-button" type="button" data-action="load-playbook">${icon("refresh")}Load playbook</button>`
-          : ""
-      }
-      <div class="clause-layout">
-        <div class="clause-list">${clauses.map(clauseCard).join("")}</div>
-        ${selectedClause ? clauseDetail(selectedClause) : ""}
-      </div>
-    </section>
-  `;
-}
-
-function clauseCard(clause: PlaybookClause) {
-  const selected = clause.clause_id === state.selectedClauseId;
-  return `
-    <button type="button" class="clause-row ${selected ? "active" : ""}" data-clause="${escapeAttr(clause.clause_id)}">
-      <span class="clause-row-title">${escapeHtml(clause.name)}</span>
-      <span class="clause-row-preview">${escapeHtml(clause.positions?.preferred ?? "No preferred position")}</span>
-      <span class="review-row-meta">${escapeHtml(clause.original_clause_id ?? clause.clause_id)} · ${escapeHtml(clause.clause_type ?? "General")}</span>
-    </button>
-  `;
-}
-
-function clauseDetail(clause: PlaybookClause) {
-  return `
-    <article class="detail-card">
-      <div class="detail-header">
-        <div>
-          <p class="eyebrow">${escapeHtml(clause.original_clause_id ?? clause.clause_id)} · v${escapeHtml(String(clause.meta?.version ?? 1))}</p>
-          <h3>${escapeHtml(clause.name)}</h3>
-        </div>
-      </div>
-      <div class="meta-pills">
-        <span>${escapeHtml(clause.playbook_name ?? "Default Playbook")}</span>
-        <span>${escapeHtml(clause.law_type ?? "General Commercial")}</span>
-        <span>${escapeHtml(clause.party_name ?? "Opposite party")}</span>
-      </div>
-      ${detailBlock("Preferred", clause.positions?.preferred ?? "Not set")}
-      ${detailBlock("Fallback 1", clause.positions?.fallback_1 ?? "Not set")}
-      ${detailBlock("Fallback 2", clause.positions?.fallback_2 ?? "Not set")}
-      ${detailBlock("Red line", clause.red_line ?? "Not set")}
-      ${detailBlock("Escalation", clause.escalation_trigger ?? "Not set")}
-      ${clause.raw_source_segment ? detailBlock("Source excerpt", clause.raw_source_segment) : ""}
     </article>
   `;
 }
@@ -531,9 +415,6 @@ function bindEvents() {
       state.error = "";
       state.notice = "";
       render();
-      if (state.activeTab === "playbook" && state.playbookStatus === "idle") {
-        void handleLoadPlaybook();
-      }
       if ((state.activeTab === "review" || state.activeTab === "evolve") && state.reviewSessions.length === 0) {
         void handleRefreshSessions(true);
       }
@@ -558,11 +439,6 @@ function bindEvents() {
     void loadClauseForRow(currentRow());
   });
 
-  document.getElementById("playbookSearch")?.addEventListener("input", (event) => {
-    state.playbookSearch = (event.target as HTMLInputElement).value;
-    render();
-  });
-
   document.getElementById("outcomeFilter")?.addEventListener("change", (event) => {
     state.outcomeFilter = (event.target as HTMLSelectElement).value;
     render();
@@ -585,17 +461,6 @@ function bindEvents() {
     void loadClauseForRow(currentRow());
   });
 
-  ["activePlaybookId", "activeLawType", "activePartyName", "activeClauseType"].forEach((id) => {
-    document.getElementById(id)?.addEventListener("change", (event) => {
-      const value = (event.target as HTMLSelectElement).value;
-      if (id === "activePlaybookId") state.activePlaybookId = value;
-      if (id === "activeLawType") state.activeLawType = value;
-      if (id === "activePartyName") state.activePartyName = value;
-      if (id === "activeClauseType") state.activeClauseType = value;
-      render();
-    });
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-row]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selectedRowId = button.dataset.row ?? null;
@@ -605,19 +470,12 @@ function bindEvents() {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-clause]").forEach((button) => {
-    button.addEventListener("click", () => {
-      void handleSelectClause(button.dataset.clause ?? "");
-    });
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach((button) => {
     button.addEventListener("click", () => {
       const action = button.dataset.action;
       if (action === "read-selection") void handleReadSelection();
       if (action === "read-document") void handleReadDocument();
       if (action === "review-contract") void handleReviewContract();
-      if (action === "load-playbook") void handleLoadPlaybook();
       if (action === "refresh-sessions") void handleRefreshSessions();
       if (action === "apply-insights") void handleApplyInsights();
       if (action === "insert-answer") void handleInsert(state.answer?.answer);
@@ -691,7 +549,6 @@ async function handleAsk() {
   try {
     const answer = await askLivebook({
       question: state.question,
-      selectedText: state.selectedText || state.contractText || null,
       audience: "business",
       history: state.chatHistory,
     });
@@ -769,39 +626,6 @@ async function handleRefreshSessions(silent = false) {
   } catch (error) {
     state.reviewStatus = "error";
     if (!silent) state.error = messageFromError(error);
-  }
-  render();
-}
-
-async function handleLoadPlaybook() {
-  state.playbookStatus = "loading";
-  state.error = "";
-  state.notice = "";
-  render();
-  try {
-    const data = await loadPlaybookData();
-    state.playbookClauses = data.clauses;
-    state.playbooks = data.playbooks;
-    state.selectedClauseId = state.selectedClauseId ?? data.clauses[0]?.clause_id ?? null;
-    state.playbookStatus = "success";
-    if (state.selectedClauseId) await handleSelectClause(state.selectedClauseId, false);
-  } catch (error) {
-    state.playbookStatus = "error";
-    state.error = messageFromError(error);
-  }
-  render();
-}
-
-async function handleSelectClause(clauseId: string, shouldRender = true) {
-  if (!clauseId) return;
-  state.selectedClauseId = clauseId;
-  state.selectedClause =
-    state.playbookClauses.find((clause) => clause.clause_id === clauseId) ?? null;
-  if (shouldRender) render();
-  try {
-    state.selectedClause = await loadPlaybookClause(clauseId);
-  } catch {
-    // The list view still contains enough read-only clause detail if the detail endpoint fails.
   }
   render();
 }
@@ -895,42 +719,6 @@ function preferredReviewSession(sessions: TabularReviewSession[]) {
   );
 }
 
-function filteredClauses() {
-  const query = state.playbookSearch.toLowerCase().trim();
-  return state.playbookClauses.filter((clause) => {
-    const matchesSearch =
-      !query ||
-      [
-        clause.clause_id,
-        clause.original_clause_id,
-        clause.name,
-        clause.clause_type,
-        clause.law_type,
-        clause.playbook_name,
-        clause.party_name,
-        clause.positions?.preferred,
-        clause.positions?.fallback_1,
-        clause.positions?.fallback_2,
-        clause.red_line,
-        clause.escalation_trigger,
-        ...(clause.keywords ?? []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(query);
-    const matchesPlaybook =
-      state.activePlaybookId === "all" || clause.playbook_id === state.activePlaybookId;
-    const matchesLawType =
-      state.activeLawType === "all" || clause.law_type === state.activeLawType;
-    const matchesParty =
-      state.activePartyName === "all" || clause.party_name === state.activePartyName;
-    const matchesClauseType =
-      state.activeClauseType === "all" || (clause.clause_type || clause.name) === state.activeClauseType;
-    return matchesSearch && matchesPlaybook && matchesLawType && matchesParty && matchesClauseType;
-  });
-}
-
 function groundingHtml(items: string[]) {
   if (!items.length) return "";
   return `
@@ -965,12 +753,6 @@ function wordCount(value: string) {
 function valueOf(id: string) {
   const element = document.getElementById(id) as HTMLTextAreaElement | HTMLInputElement | null;
   return element?.value ?? "";
-}
-
-function unique(values: Array<string | undefined>) {
-  return Array.from(new Set(values.filter((value): value is string => Boolean(value)))).sort((a, b) =>
-    a.localeCompare(b),
-  );
 }
 
 function messageFromError(error: unknown) {

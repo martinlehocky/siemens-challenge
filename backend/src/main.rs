@@ -1,3 +1,38 @@
-fn main() {
-    println!("Hello, world!");
+mod routes;
+
+use std::net::SocketAddr;
+
+use axum::{Router, routing::get};
+use routes::{patch_playbook, post_playbook};
+use tracing::info;
+
+#[tokio::main]
+async fn main() {
+    unsafe {
+        std::env::set_var(
+            "OPENAI_API_KEY",
+            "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",
+        );
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "backend=debug,tower_http=debug".to_string()),
+        )
+        .init();
+
+    let app = Router::new()
+        .route(
+            "/playbook",
+            axum::routing::post(post_playbook).patch(patch_playbook),
+        )
+        .route("/question", get(routes::get_question));
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
+    info!("listening on {addr}");
+
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("failed to bind TCP listener");
+    axum::serve(listener, app).await.expect("server failed");
 }

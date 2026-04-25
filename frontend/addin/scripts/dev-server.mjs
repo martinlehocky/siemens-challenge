@@ -2,26 +2,22 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 await import("./build.mjs");
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(import.meta.url);
+const devCerts = require("office-addin-dev-certs");
 const dist = path.join(root, "dist");
-const certDir = path.join(root, ".cert");
-const keyPath = path.join(certDir, "localhost-key.pem");
-const certPath = path.join(certDir, "localhost-cert.pem");
 const port = Number(process.env.PORT ?? 3001);
 const backendUrl = new URL(process.env.LIVEBOOK_BACKEND_URL ?? "http://127.0.0.1:3020");
 
-ensureCertificate();
+const httpsOptions = await devCerts.getHttpsServerOptions(365);
 
 const server = https.createServer(
-  {
-    key: fs.readFileSync(keyPath),
-    cert: fs.readFileSync(certPath),
-  },
+  httpsOptions,
   (req, res) => {
     if (!req.url) {
       res.writeHead(400);
@@ -54,33 +50,6 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`Livebook add-in dev server: https://localhost:${port}/taskpane.html?office=mock`);
   console.log(`Proxying /api to ${backendUrl.origin}`);
 });
-
-function ensureCertificate() {
-  if (fs.existsSync(keyPath) && fs.existsSync(certPath)) return;
-  fs.mkdirSync(certDir, { recursive: true });
-  const result = spawnSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      keyPath,
-      "-out",
-      certPath,
-      "-subj",
-      "/CN=localhost",
-      "-days",
-      "365",
-    ],
-    { stdio: "ignore" },
-  );
-  if (result.status !== 0) {
-    throw new Error("Failed to generate HTTPS certificate with openssl");
-  }
-}
 
 function proxyToBackend(req, res) {
   const backendPath = req.url.replace(/^\/api/, "");

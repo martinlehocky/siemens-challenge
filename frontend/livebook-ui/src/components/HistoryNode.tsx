@@ -34,10 +34,22 @@ export default function HistoryNode({
   onRevert,
 }: HistoryNodeProps) {
   const showActionBadge = data.action === "restore";
+  const openVersion = () => onViewOverview(data);
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openVersion();
+    }
+  };
 
   return (
     <div
-      className={`w-full rounded-lg bg-white shadow-sm transition-all ${
+      role="button"
+      tabIndex={0}
+      onClick={openVersion}
+      onKeyDown={handleKeyDown}
+      aria-label={`View ${data.version} for ${data.clauseName}`}
+      className={`w-full cursor-pointer rounded-lg bg-white shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
         data.isActive
           ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
           : "border border-slate-200 border-l-4 border-l-slate-300"
@@ -81,17 +93,23 @@ export default function HistoryNode({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button
             type="button"
-            onClick={() => onViewOverview(data)}
+            onClick={(event) => {
+              event.stopPropagation();
+              openVersion();
+            }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens"
           >
             <i className="ri-file-list-3-line"></i>
-            View diff
+            View version
           </button>
 
           {canRevert && (
             <button
               type="button"
-              onClick={() => onRevert(data)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onRevert(data);
+              }}
               disabled={isReverting}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens disabled:cursor-not-allowed disabled:opacity-60"
             >

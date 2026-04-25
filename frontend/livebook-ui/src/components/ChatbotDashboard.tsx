@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { decodeSharePayload, encodeSharePayload } from "@/lib/shareEncoding";
+import { decodeSharePayload } from "@/lib/shareEncoding";
 import { useAuth } from "../app/context/AuthContext";
+import PlaybookUploadModal from "./PlaybookUploadModal";
 
 interface Message {
   id: string;
@@ -29,40 +30,12 @@ interface EscalationFormState {
   reason: string;
 }
 
-const INITIAL_MESSAGES: Message[] = [
-  {
-    id: "1",
-    role: "user",
-    content:
-      "What is the liability cap for software license agreements in EMEA?",
-    timestamp: "10:23 AM",
-  },
-  {
-    id: "2",
-    role: "assistant",
-    content: `According to **NDA-08 — Other Liabilities: Indemnification and Limitation of Liability**, here is our position on liability caps:
-
-**Standard Position**
-Use the preferred liability and indemnification position in the playbook.
-
-**Fallback Position**
-If the counterparty pushes back, review the fallback positions before accepting changes.
-
-**Red Line**
-Do not accept liability terms that exceed the red-line position without Legal Counsel review.
-
-Would you like me to generate contract language for the Standard Position?`,
-    timestamp: "10:24 AM",
-    clause_ref: "NDA-08 — Other Liabilities: Indemnification and Limitation of Liability",
-    position_used: "preferred",
-  },
-];
-
 export default function ChatbotDashboard() {
-  const { openPlaybookClause } = useAuth();
-  const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
+  const { openPlaybookClause, userRole } = useAuth();
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
   const [activeEscalationId, setActiveEscalationId] = useState<string | null>(null);
   const [escalationForm, setEscalationForm] = useState<EscalationFormState>({
     lawyerName: "Legal Counsel",
@@ -71,6 +44,7 @@ export default function ChatbotDashboard() {
   });
   const [escalationStatus, setEscalationStatus] = useState<Record<string, string>>({});
   const [escalationSubmitting, setEscalationSubmitting] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef(`chat-${Date.now()}`);
 
@@ -179,7 +153,6 @@ export default function ChatbotDashboard() {
     [
       message.content,
       message.clause_ref ? `Clause: ${message.clause_ref}` : null,
-      message.position_used ? `Position: ${message.position_used}` : null,
       `Escalation: ${message.escalation_required ? "required" : "not required"}`,
       message.next_action ? `Next action: ${message.next_action}` : null,
     ]
@@ -187,19 +160,32 @@ export default function ChatbotDashboard() {
       .join("\n");
 
   const copyAnswer = async (message: Message) => {
-    await navigator.clipboard.writeText(formatAnswer(message));
-  };
+    const text = formatAnswer(message);
+    const fallbackCopy = () => {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    };
 
-  const shareAnswer = async (message: Message) => {
-    const payload = encodeSharePayload({
-      answer: message.content,
-      clause_ref: message.clause_ref ?? "",
-      position_used: message.position_used ?? "",
-      escalation_required: Boolean(message.escalation_required),
-      next_action: message.next_action ?? "",
-    });
-    const url = `${window.location.origin}/share?answer=${encodeURIComponent(payload)}`;
-    await navigator.clipboard.writeText(url);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        fallbackCopy();
+      }
+    } catch {
+      fallbackCopy();
+    }
+    setCopiedMessageId(message.id);
+    window.setTimeout(() => {
+      setCopiedMessageId((current) => (current === message.id ? null : current));
+    }, 1600);
   };
 
   const questionFor = (message: Message) => {
@@ -343,11 +329,6 @@ export default function ChatbotDashboard() {
                       {message.clause_ref}
                     </span>
                   )}
-                  {message.position_used && (
-                    <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2 py-1 text-xs font-semibold text-cyan-700">
-                      {message.position_used}
-                    </span>
-                  )}
                   {message.next_action && (
                     <p className="w-full rounded-lg bg-siemens-pale px-3 py-2 text-xs font-semibold text-siemens-dark">
                       {message.next_action}
@@ -355,21 +336,19 @@ export default function ChatbotDashboard() {
                   )}
                   <button
                     type="button"
-                    onClick={() => copyAnswer(message)}
+                    onClick={() => void copyAnswer(message)}
                     className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-500"
                   >
-                    <i className="ri-file-copy-line mr-1"></i>
-                    Copy
+                    <i
+                      className={`${
+                        copiedMessageId === message.id
+                          ? "ri-check-line"
+                          : "ri-file-copy-line"
+                      } mr-1`}
+                    ></i>
+                    {copiedMessageId === message.id ? "Copied" : "Copy"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => shareAnswer(message)}
-                    className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-500"
-                  >
-                    <i className="ri-share-line mr-1"></i>
-                    Share
-                  </button>
-                  {message.clause_ref && (
+                  {message.clause_ref && message.position_used !== "clarification" && (
                     <button
                       type="button"
                       onClick={() => openPlaybookClause(message.clause_ref ?? "")}
@@ -507,7 +486,10 @@ export default function ChatbotDashboard() {
             />
             <button
               type="button"
+              onClick={() => setShowUpload(true)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-siemens transition-colors"
+              aria-label="Upload playbook"
+              title="Upload playbook"
             >
               <i className="ri-attachment-2 text-lg"></i>
             </button>
@@ -525,6 +507,13 @@ export default function ChatbotDashboard() {
           legal decisions with Legal Counsel.
         </p>
       </div>
+      {showUpload && (
+        <PlaybookUploadModal
+          uploaderRole={userRole === "business" ? "business" : "lawyer"}
+          onUploadComplete={() => setShowUpload(false)}
+          onClose={() => setShowUpload(false)}
+        />
+      )}
     </div>
   );
 }

@@ -70,18 +70,21 @@ struct UploaderContext {
     email: Option<String>,
 }
 
+struct ExistingPlaybookMetadata {
+    name: String,
+    playbook_type: String,
+    party_name: String,
+    law_type: String,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct ClauseApprovalRequest {
     pub approved_by: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct PlaybookUploadResponse {
-    pub playbook_id: String,
-    pub playbook_name: String,
-    pub clause_count: usize,
-    pub review_status: String,
-    pub version_ids: Vec<String>,
+#[derive(Deserialize, ToSchema)]
+pub struct ClauseDeclineRequest {
+    pub declined_by: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -149,9 +152,11 @@ pub struct ClauseHistoryResponse {
 #[instrument(skip(multipart))]
 pub async fn post_playbook(
     mut multipart: Multipart,
-) -> Result<(StatusCode, Json<PlaybookUploadResponse>), (StatusCode, String)> {
+) -> Result<(StatusCode, Json<Value>), (StatusCode, String)> {
     let mut uploaded_files: Vec<UploadedPlaybookFile> = Vec::new();
     let mut saw_file_field = false;
+    let mut upload_mode = "create".to_string();
+    let mut target_playbook_id: Option<String> = None;
     let mut playbook_name: Option<String> = None;
     let mut playbook_type: Option<String> = None;
     let mut party_name: Option<String> = None;
@@ -195,6 +200,18 @@ pub async fn post_playbook(
                     file_name,
                     kind,
                 });
+            }
+            Some("upload_mode") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_ascii_lowercase();
+                if !value.is_empty() {
+                    upload_mode = value;
+                }
+            }
+            Some("target_playbook_id") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    target_playbook_id = Some(value);
+                }
             }
             Some("playbook_name") => {
                 let value = String::from_utf8_lossy(&bytes).trim().to_string();
@@ -255,6 +272,18 @@ pub async fn post_playbook(
             )
         });
     }
+    if upload_mode != "create" && upload_mode != "update" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "upload_mode must be `create` or `update`".to_string(),
+        ));
+    }
+    if upload_mode == "update" && target_playbook_id.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "target_playbook_id is required when upload_mode is `update`".to_string(),
+        ));
+    }
 
     let first_file_name = uploaded_files
         .first()
@@ -299,7 +328,7 @@ pub async fn post_playbook(
     let playbook_id = format!("{}-{nonce}", slugify_identifier(&playbook_name));
     let playbook_json_path = "playbook/playbook.json";
 
-    let process_result: Result<PlaybookUploadResponse, (StatusCode, String)> = async {
+    let process_result: Result<(StatusCode, Value), (StatusCode, String)> = async {
         let mut extracted_sections = Vec::new();
         for (idx, file) in uploaded_files.iter().enumerate() {
             let file_path = format!("playbook/playbook_{nonce}_{idx}.{}", file.kind.extension());
@@ -356,6 +385,33 @@ pub async fn post_playbook(
             .iter()
             .map(|file| file.file_name.clone())
             .collect::<Vec<_>>();
+        if upload_mode == "update" {
+            let target_id = target_playbook_id.as_deref().unwrap_or_default();
+            let target_meta = existing_playbook_metadata(&existing_clauses, target_id)?;
+            stamp_uploaded_playbook(
+                &mut extracted_playbook,
+                target_id,
+                &target_meta.name,
+                &target_meta.playbook_type,
+                &target_meta.party_name,
+                &target_meta.law_type,
+                &ingest_created_at,
+                &source_files,
+                &uploader,
+                &mut existing_ids,
+            );
+            let draft_response = create_playbook_update_draft(
+                target_id,
+                &existing_clauses,
+                extracted_playbook,
+                &cleaned,
+                &source_files,
+                &uploader,
+            )
+            .await?;
+            return Ok((StatusCode::OK, draft_response));
+        }
+
         stamp_uploaded_playbook(
             &mut extracted_playbook,
             &playbook_id,
@@ -398,30 +454,126 @@ pub async fn post_playbook(
                 )
             })?;
         write_playbook_change_history(&previous_playbook, &current, "post").await?;
-        Ok(PlaybookUploadResponse {
-            playbook_id: playbook_id.clone(),
-            playbook_name: playbook_name.clone(),
-            clause_count,
-            review_status: if uploader.role == UploaderRole::Lawyer {
-                "approved".to_string()
-            } else {
-                "pending".to_string()
-            },
-            version_ids,
-        })
+        record_playbook_version(&current, &playbook_id, "create", true, &version_ids).await?;
+        Ok((
+            StatusCode::CREATED,
+            json!({
+                "kind": "created",
+                "playbook_id": playbook_id.clone(),
+                "playbook_name": playbook_name.clone(),
+                "clause_count": clause_count,
+                "review_status": if uploader.role == UploaderRole::Lawyer {
+                    "approved"
+                } else {
+                    "pending"
+                },
+                "version_ids": version_ids,
+            }),
+        ))
     }
     .await;
 
-    let response = process_result?;
+    let (status, response) = process_result?;
     let _ = run_evolve_analysis().await;
     info!(
         output_path = %playbook_json_path,
-        playbook_id = response.playbook_id,
-        clause_count = response.clause_count,
+        upload_mode,
         "playbook json extraction finished"
     );
 
-    Ok((StatusCode::CREATED, Json(response)))
+    Ok((status, Json(response)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/uploads/{draft_id}/confirm",
+    params(("draft_id" = String, Path, description = "Draft upload ID")),
+    responses(
+        (status = 200, description = "Draft playbook update applied.", body = Value),
+        (status = 404, description = "Draft not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn confirm_playbook_upload_draft(
+    Path(draft_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let draft = read_upload_draft(&draft_id).await?;
+    let target_playbook_id = draft
+        .get("target_playbook_id")
+        .and_then(Value::as_str)
+        .ok_or((StatusCode::BAD_REQUEST, "draft is missing target_playbook_id".to_string()))?
+        .to_string();
+    let draft_clauses = draft
+        .get("clauses")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or((StatusCode::BAD_REQUEST, "draft is missing clauses".to_string()))?;
+    let changed_clause_ids = draft
+        .get("changed_clause_ids")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let previous = read_playbook_or_null().await?;
+    let mut current_clauses = match previous.clone() {
+        Value::Array(clauses) => clauses,
+        Value::Null => Vec::new(),
+        _ => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "existing playbook JSON must be an array".to_string(),
+            ));
+        }
+    };
+    current_clauses.retain(|clause| {
+        clause.get("playbook_id").and_then(Value::as_str) != Some(target_playbook_id.as_str())
+    });
+    current_clauses.extend(draft_clauses);
+    let mut current = Value::Array(current_clauses);
+    normalize_playbook_value(&mut current);
+
+    let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize confirmed playbook update: {err}"),
+        )
+    })?;
+    fs::write("playbook/playbook.json", serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write playbook JSON file: {err}"),
+            )
+        })?;
+
+    if let Some(segments) = draft.get("raw_source_segments").and_then(Value::as_object) {
+        merge_raw_source_segments(segments.clone()).await?;
+    }
+    write_playbook_change_history(&previous, &current, "playbook_update_confirm").await?;
+    record_playbook_version(
+        &current,
+        &target_playbook_id,
+        "playbook_update",
+        true,
+        &changed_clause_ids,
+    )
+    .await?;
+    let _ = fs::remove_file(upload_draft_path(&draft_id)).await;
+    let _ = run_evolve_analysis().await;
+
+    Ok(Json(json!({
+        "kind": "updated",
+        "playbook_id": target_playbook_id,
+        "changed_clause_ids": changed_clause_ids,
+    })))
 }
 
 fn detect_playbook_file_kind(
@@ -915,6 +1067,249 @@ fn stamp_uploaded_playbook(
     }
 }
 
+fn existing_playbook_metadata(
+    clauses: &[Value],
+    playbook_id: &str,
+) -> Result<ExistingPlaybookMetadata, (StatusCode, String)> {
+    let clause = clauses
+        .iter()
+        .find(|clause| clause.get("playbook_id").and_then(Value::as_str) == Some(playbook_id))
+        .ok_or((StatusCode::NOT_FOUND, "target playbook not found".to_string()))?;
+    let playbook_type = clause
+        .get("playbook_type")
+        .and_then(Value::as_str)
+        .unwrap_or("opposite_party")
+        .to_string();
+    Ok(ExistingPlaybookMetadata {
+        name: clause
+            .get("playbook_name")
+            .and_then(Value::as_str)
+            .unwrap_or("Default Playbook")
+            .to_string(),
+        playbook_type: playbook_type.clone(),
+        party_name: clause
+            .get("party_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| default_party_name(&playbook_type)),
+        law_type: clause
+            .get("law_type")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| derive_law_type(clause)),
+    })
+}
+
+async fn create_playbook_update_draft(
+    target_playbook_id: &str,
+    existing_clauses: &[Value],
+    extracted_playbook: Value,
+    raw_text: &str,
+    source_files: &[String],
+    uploader: &UploaderContext,
+) -> Result<Value, (StatusCode, String)> {
+    let target_existing = existing_clauses
+        .iter()
+        .filter(|clause| {
+            clause.get("playbook_id").and_then(Value::as_str) == Some(target_playbook_id)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if target_existing.is_empty() {
+        return Err((StatusCode::NOT_FOUND, "target playbook not found".to_string()));
+    }
+
+    let incoming = match extracted_playbook {
+        Value::Array(clauses) => clauses,
+        _ => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "extracted playbook must be an array".to_string(),
+            ));
+        }
+    };
+
+    let mut by_original = HashMap::new();
+    let mut by_name = HashMap::new();
+    for (index, clause) in target_existing.iter().enumerate() {
+        if let Some(key) = clause_original_key(clause) {
+            by_original.insert(key, index);
+        }
+        if let Some(key) = clause_name_key(clause) {
+            by_name.insert(key, index);
+        }
+    }
+
+    let mut matched_existing = HashSet::new();
+    let mut final_clauses = Vec::new();
+    let mut added = Vec::new();
+    let mut updated = Vec::new();
+    let mut unchanged = Vec::new();
+    let mut changed_clause_ids = Vec::new();
+    let mut raw_segments = Map::new();
+
+    for mut incoming_clause in incoming {
+        let match_index = clause_original_key(&incoming_clause)
+            .and_then(|key| by_original.get(&key).copied())
+            .or_else(|| clause_name_key(&incoming_clause).and_then(|key| by_name.get(&key).copied()));
+
+        if let Some(existing_index) = match_index {
+            matched_existing.insert(existing_index);
+            let existing = &target_existing[existing_index];
+            let clause_id = existing
+                .get("clause_id")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            set_string_field(&mut incoming_clause, "clause_id", &clause_id);
+            copy_stable_playbook_fields(existing, &mut incoming_clause);
+
+            let diffs = collect_version_diffs(existing, &incoming_clause);
+            if diffs.is_empty() {
+                preserve_existing_audit_fields(existing, &mut incoming_clause);
+                unchanged.push(json!({
+                    "clause_id": clause_id,
+                    "name": incoming_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause")
+                }));
+            } else {
+                let mut history_source = existing.clone();
+                append_clause_history_entry(&mut history_source, &uploader.name, "playbook_update");
+                if let Some(history) = history_source.get("history").cloned() {
+                    set_value_field(&mut incoming_clause, "history", history);
+                }
+                let next_version = meta_version(existing) + 1;
+                set_meta_number(&mut incoming_clause, "version", next_version);
+                if let Some(previous_id) = meta_string(existing, "version_id") {
+                    set_meta_string(&mut incoming_clause, "previous_version_id", &previous_id);
+                }
+                assign_fresh_version_id(&mut incoming_clause, "playbook_update");
+                updated.push(json!({
+                    "clause_id": clause_id,
+                    "name": incoming_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause"),
+                    "changed_fields": diffs
+                }));
+                changed_clause_ids.push(clause_id.clone());
+            }
+            raw_segments.insert(clause_id, Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)));
+            final_clauses.push(incoming_clause);
+            continue;
+        }
+
+        let clause_id = incoming_clause
+            .get("clause_id")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        added.push(json!({
+            "clause_id": clause_id,
+            "name": incoming_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause")
+        }));
+        changed_clause_ids.push(clause_id.clone());
+        raw_segments.insert(clause_id, Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)));
+        final_clauses.push(incoming_clause);
+    }
+
+    let removed = target_existing
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !matched_existing.contains(index))
+        .map(|(_, clause)| {
+            let clause_id = clause
+                .get("clause_id")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            changed_clause_ids.push(clause_id.clone());
+            json!({
+                "clause_id": clause_id,
+                "name": clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause")
+            })
+        })
+        .collect::<Vec<_>>();
+
+    let draft_id = generate_upload_draft_id(target_playbook_id);
+    let draft = json!({
+        "draft_id": draft_id,
+        "target_playbook_id": target_playbook_id,
+        "created_at": Utc::now().to_rfc3339(),
+        "source_files": source_files,
+        "clauses": final_clauses,
+        "raw_source_segments": raw_segments,
+        "changed_clause_ids": changed_clause_ids,
+        "diff": {
+            "added": added,
+            "updated": updated,
+            "removed": removed,
+            "unchanged": unchanged
+        }
+    });
+    write_upload_draft(&draft_id, &draft).await?;
+
+    Ok(json!({
+        "kind": "draft",
+        "draft_id": draft_id,
+        "target_playbook_id": target_playbook_id,
+        "diff": draft.get("diff").cloned().unwrap_or_else(|| json!({})),
+        "changed_clause_ids": draft.get("changed_clause_ids").cloned().unwrap_or_else(|| json!([]))
+    }))
+}
+
+fn clause_original_key(clause: &Value) -> Option<String> {
+    clause
+        .get("original_clause_id")
+        .or_else(|| clause.get("clause_id"))
+        .and_then(Value::as_str)
+        .map(normalize_match_key)
+        .filter(|value| !value.is_empty())
+}
+
+fn clause_name_key(clause: &Value) -> Option<String> {
+    clause
+        .get("name")
+        .and_then(Value::as_str)
+        .map(normalize_match_key)
+        .filter(|value| !value.is_empty())
+}
+
+fn normalize_match_key(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn copy_stable_playbook_fields(from: &Value, to: &mut Value) {
+    for key in ["playbook_id", "playbook_name", "playbook_type", "party_name", "law_type"] {
+        if let Some(value) = from.get(key).cloned() {
+            set_value_field(to, key, value);
+        }
+    }
+}
+
+fn preserve_existing_audit_fields(from: &Value, to: &mut Value) {
+    for key in ["history", "meta"] {
+        if let Some(value) = from.get(key).cloned() {
+            set_value_field(to, key, value);
+        }
+    }
+}
+
+fn set_string_field(value: &mut Value, key: &str, field_value: &str) {
+    set_value_field(value, key, Value::String(field_value.to_string()));
+}
+
+fn set_value_field(value: &mut Value, key: &str, field_value: Value) {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(key.to_string(), field_value);
+    }
+}
+
 fn derive_clause_type(clause: &Value) -> String {
     let name = clause.get("name").and_then(Value::as_str).unwrap_or("");
     let lower = name.to_ascii_lowercase();
@@ -1119,9 +1514,13 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
     let current_hash = hash_json_fnv1a(&previous);
     let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
     let mut changed_sections = Vec::new();
+    let mut changed_playbook_ids = HashSet::new();
 
     for incoming_entry in incoming_arr {
         let clause_id = clause_id_from_entry(&incoming_entry)?.to_string();
+        if let Some(playbook_id) = incoming_entry.get("playbook_id").and_then(Value::as_str) {
+            changed_playbook_ids.insert(playbook_id.to_string());
+        }
         if let Some(&idx) = clause_index_by_id.get(&clause_id) {
             current_arr[idx] = incoming_entry;
             changed_sections.push(format!("[{idx}]"));
@@ -1154,6 +1553,9 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
             )
         })?;
     write_playbook_change_history(&previous, &current, "patch").await?;
+    for playbook_id in &changed_playbook_ids {
+        record_playbook_version(&current, playbook_id, "bulk_patch", true, &Vec::new()).await?;
+    }
     let _ = run_evolve_analysis().await;
 
     info!(
@@ -1246,6 +1648,60 @@ pub async fn get_playbooks() -> Result<Json<Vec<PlaybookSummary>>, (StatusCode, 
 
 #[utoipa::path(
     get,
+    path = "/playbooks/{playbook_id}/versions",
+    params(("playbook_id" = String, Path, description = "Playbook ID")),
+    responses(
+        (status = 200, description = "Playbook version timeline.", body = Value),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_versions(
+    Path(playbook_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let versions = playbook_versions_for(&playbook_id).await?;
+    Ok(Json(Value::Array(versions)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbooks/{playbook_id}/versions/{version_id}",
+    params(
+        ("playbook_id" = String, Path, description = "Playbook ID"),
+        ("version_id" = String, Path, description = "Playbook version ID")
+    ),
+    responses(
+        (status = 200, description = "Playbook version detail.", body = Value),
+        (status = 404, description = "Playbook version not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_version_detail(
+    Path((playbook_id, version_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let versions = playbook_versions_for(&playbook_id).await?;
+    let index = versions
+        .iter()
+        .position(|entry| entry.get("version_id").and_then(Value::as_str) == Some(version_id.as_str()))
+        .ok_or((StatusCode::NOT_FOUND, "playbook version not found".to_string()))?;
+    let mut detail = versions[index].clone();
+    let previous = if index + 1 < versions.len() {
+        versions.get(index + 1)
+    } else {
+        None
+    };
+    let diff = playbook_version_detail_diff(previous, &detail);
+    if let Some(object) = detail.as_object_mut() {
+        object.insert("diff".to_string(), diff);
+    }
+    Ok(Json(detail))
+}
+
+#[utoipa::path(
+    get,
     path = "/playbook/{clause_id}",
     params(("clause_id" = String, Path, description = "Clause ID")),
     responses(
@@ -1331,7 +1787,20 @@ pub async fn patch_playbook_clause(
     set_meta_string(&mut clauses[idx], "review_status", "pending");
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
+    let playbook_id = updated
+        .get("playbook_id")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
     write_playbook_array(&clauses, "clause_patch").await?;
+    record_playbook_version(
+        &Value::Array(clauses.clone()),
+        &playbook_id,
+        "clause_patch",
+        false,
+        &[clause_id.clone()],
+    )
+    .await?;
     if body.get("negotiation_history").is_some() {
         let _ = run_evolve_analysis().await;
     }
@@ -1367,6 +1836,38 @@ pub async fn approve_playbook_clause(
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
     write_playbook_array(&clauses, "clause_approve").await?;
+    Ok(Json(updated))
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/{clause_id}/decline",
+    params(("clause_id" = String, Path, description = "Clause ID")),
+    request_body = ClauseDeclineRequest,
+    responses(
+        (status = 200, description = "Clause declined.", body = Value),
+        (status = 404, description = "Clause not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body))]
+pub async fn decline_playbook_clause(
+    Path(clause_id): Path<String>,
+    body: Option<Json<ClauseDeclineRequest>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let declined_by = body
+        .and_then(|Json(body)| body.declined_by)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "lawyer".to_string());
+    let mut clauses = read_playbook_array().await?;
+    let idx = find_clause_index(&clauses, &clause_id)?;
+    set_meta_string(&mut clauses[idx], "review_status", "declined");
+    set_meta_string(&mut clauses[idx], "declined_by", &declined_by);
+    set_meta_string(&mut clauses[idx], "declined_at", &Utc::now().to_rfc3339());
+    normalize_clause(&mut clauses[idx]);
+    let updated = clauses[idx].clone();
+    write_playbook_array(&clauses, "clause_decline").await?;
     Ok(Json(updated))
 }
 
@@ -1542,7 +2043,20 @@ pub async fn restore_clause_version(
     assign_fresh_version_id(&mut clauses[idx], "restore");
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
+    let playbook_id = updated
+        .get("playbook_id")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
     write_playbook_array(&clauses, "clause_restore").await?;
+    record_playbook_version(
+        &Value::Array(clauses.clone()),
+        &playbook_id,
+        "clause_restore",
+        false,
+        &[clause_id.clone()],
+    )
+    .await?;
     Ok(Json(updated))
 }
 
@@ -2218,7 +2732,6 @@ fn collect_version_diffs(from: &Value, to: &Value) -> Vec<VersionFieldDiff> {
         ("Escalation trigger", vec!["escalation_trigger"]),
         ("Always escalate", vec!["always_escalate"]),
         ("Keywords", vec!["keywords"]),
-        ("Review status", vec!["meta", "review_status"]),
     ];
 
     fields
@@ -2396,6 +2909,27 @@ async fn read_raw_source_segments() -> Result<Value, (StatusCode, String)> {
     }
 }
 
+async fn merge_raw_source_segments(segments: Map<String, Value>) -> Result<(), (StatusCode, String)> {
+    let mut current = match read_raw_source_segments().await? {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    for (key, value) in segments {
+        current.insert(key, value);
+    }
+    fs::write(
+        "playbook/raw_source_segments.json",
+        serde_json::to_string_pretty(&Value::Object(current)).unwrap_or_else(|_| "{}".to_string()),
+    )
+    .await
+    .map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write raw source segment store: {err}"),
+        )
+    })
+}
+
 async fn write_raw_source_segments(
     playbook: &Value,
     raw_text: &str,
@@ -2455,6 +2989,280 @@ async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {
             format!("failed to read playbook JSON file: {err}"),
         )),
     }
+}
+
+fn upload_draft_path(draft_id: &str) -> String {
+    format!("playbook/upload_drafts/{draft_id}.json")
+}
+
+fn generate_upload_draft_id(playbook_id: &str) -> String {
+    let now = Utc::now()
+        .timestamp_nanos_opt()
+        .unwrap_or_else(|| Utc::now().timestamp_micros() * 1_000);
+    let seed = format!("{playbook_id}:draft:{now}");
+    format!("DRAFT-{:016x}", fnv1a_64(seed.as_bytes()))
+}
+
+async fn write_upload_draft(draft_id: &str, draft: &Value) -> Result<(), (StatusCode, String)> {
+    fs::create_dir_all("playbook/upload_drafts")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to create upload draft directory: {err}"),
+            )
+        })?;
+    fs::write(
+        upload_draft_path(draft_id),
+        serde_json::to_string_pretty(draft).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to serialize upload draft: {err}"),
+            )
+        })?,
+    )
+    .await
+    .map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write upload draft: {err}"),
+        )
+    })
+}
+
+async fn read_upload_draft(draft_id: &str) -> Result<Value, (StatusCode, String)> {
+    let content = fs::read_to_string(upload_draft_path(draft_id))
+        .await
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                (StatusCode::NOT_FOUND, "upload draft not found".to_string())
+            } else {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to read upload draft: {err}"),
+                )
+            }
+        })?;
+    serde_json::from_str(&content).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("upload draft JSON is invalid: {err}"),
+        )
+    })
+}
+
+async fn read_playbook_versions() -> Result<Vec<Value>, (StatusCode, String)> {
+    match fs::read_to_string("playbook/playbook_versions.json").await {
+        Ok(content) => serde_json::from_str::<Vec<Value>>(&content).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("playbook version journal is invalid: {err}"),
+            )
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read playbook version journal: {err}"),
+        )),
+    }
+}
+
+async fn write_playbook_versions(versions: &[Value]) -> Result<(), (StatusCode, String)> {
+    fs::create_dir_all("playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to create playbook directory: {err}"),
+        )
+    })?;
+    fs::write(
+        "playbook/playbook_versions.json",
+        serde_json::to_string_pretty(versions).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to serialize playbook version journal: {err}"),
+            )
+        })?,
+    )
+    .await
+    .map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write playbook version journal: {err}"),
+        )
+    })
+}
+
+async fn record_playbook_version(
+    current: &Value,
+    playbook_id: &str,
+    action: &str,
+    bump_major: bool,
+    changed_clause_ids: &[String],
+) -> Result<Value, (StatusCode, String)> {
+    let snapshot = playbook_snapshot(current, playbook_id);
+    if snapshot.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut versions = read_playbook_versions().await?;
+    let (major, minor) = next_playbook_version_numbers(&versions, playbook_id, action, bump_major);
+    let version_id = generate_playbook_version_id(playbook_id, major, minor, action);
+    let entry = json!({
+        "version_id": version_id,
+        "playbook_id": playbook_id,
+        "major": major,
+        "minor": minor,
+        "label": format!("v{major}.{minor}"),
+        "action": action,
+        "timestamp": Utc::now().to_rfc3339(),
+        "changed_clause_ids": changed_clause_ids,
+        "diff_summary": {
+            "changed_clause_count": changed_clause_ids.len()
+        },
+        "snapshot": snapshot
+    });
+    versions.push(entry.clone());
+    write_playbook_versions(&versions).await?;
+    Ok(entry)
+}
+
+fn next_playbook_version_numbers(
+    versions: &[Value],
+    playbook_id: &str,
+    action: &str,
+    bump_major: bool,
+) -> (u64, u64) {
+    let latest = versions
+        .iter()
+        .filter(|entry| entry.get("playbook_id").and_then(Value::as_str) == Some(playbook_id))
+        .max_by_key(|entry| {
+            (
+                entry.get("major").and_then(Value::as_u64).unwrap_or(0),
+                entry.get("minor").and_then(Value::as_u64).unwrap_or(0),
+            )
+        });
+    match latest {
+        None if action == "create" => (1, 0),
+        None if bump_major => (2, 0),
+        None => (1, 1),
+        Some(entry) if bump_major => (
+            entry.get("major").and_then(Value::as_u64).unwrap_or(1) + 1,
+            0,
+        ),
+        Some(entry) => (
+            entry.get("major").and_then(Value::as_u64).unwrap_or(1),
+            entry.get("minor").and_then(Value::as_u64).unwrap_or(0) + 1,
+        ),
+    }
+}
+
+fn generate_playbook_version_id(playbook_id: &str, major: u64, minor: u64, action: &str) -> String {
+    let now = Utc::now()
+        .timestamp_nanos_opt()
+        .unwrap_or_else(|| Utc::now().timestamp_micros() * 1_000);
+    let seed = format!("{playbook_id}:{major}.{minor}:{action}:{now}");
+    format!("PBV-{:016x}", fnv1a_64(seed.as_bytes()))
+}
+
+fn playbook_snapshot(current: &Value, playbook_id: &str) -> Vec<Value> {
+    current
+        .as_array()
+        .map(|clauses| {
+            clauses
+                .iter()
+                .filter(|clause| {
+                    clause.get("playbook_id").and_then(Value::as_str) == Some(playbook_id)
+                })
+                .map(snapshot_clause_fields)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+}
+
+async fn playbook_versions_for(playbook_id: &str) -> Result<Vec<Value>, (StatusCode, String)> {
+    let mut versions = read_playbook_versions()
+        .await?
+        .into_iter()
+        .filter(|entry| entry.get("playbook_id").and_then(Value::as_str) == Some(playbook_id))
+        .collect::<Vec<_>>();
+    if versions.is_empty() {
+        let current = read_playbook_or_null().await?;
+        let snapshot = playbook_snapshot(&current, playbook_id);
+        if snapshot.is_empty() {
+            return Ok(Vec::new());
+        }
+        versions.push(json!({
+            "version_id": format!("{}:v1.0", playbook_id),
+            "playbook_id": playbook_id,
+            "major": 1,
+            "minor": 0,
+            "label": "v1.0",
+            "action": "current_seed",
+            "timestamp": playbook_file_modified_at().await.unwrap_or_else(|| Utc::now().to_rfc3339()),
+            "changed_clause_ids": [],
+            "diff_summary": { "changed_clause_count": 0 },
+            "snapshot": snapshot
+        }));
+    }
+    versions.sort_by(|a, b| {
+        let a_major = a.get("major").and_then(Value::as_u64).unwrap_or(0);
+        let b_major = b.get("major").and_then(Value::as_u64).unwrap_or(0);
+        let a_minor = a.get("minor").and_then(Value::as_u64).unwrap_or(0);
+        let b_minor = b.get("minor").and_then(Value::as_u64).unwrap_or(0);
+        b_major.cmp(&a_major).then_with(|| b_minor.cmp(&a_minor))
+    });
+    Ok(versions)
+}
+
+fn playbook_version_detail_diff(previous: Option<&Value>, current: &Value) -> Value {
+    let changed_clause_ids = current
+        .get("changed_clause_ids")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let current_snapshot = current
+        .get("snapshot")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let previous_snapshot = previous
+        .and_then(|entry| entry.get("snapshot"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let previous_by_id = previous_snapshot
+        .iter()
+        .filter_map(|clause| {
+            clause
+                .get("clause_id")
+                .and_then(Value::as_str)
+                .map(|id| (id.to_string(), clause.clone()))
+        })
+        .collect::<HashMap<_, _>>();
+
+    let mut clause_diffs = Vec::new();
+    for id in changed_clause_ids.iter().filter_map(Value::as_str) {
+        let current_clause = current_snapshot
+            .iter()
+            .find(|clause| clause.get("clause_id").and_then(Value::as_str) == Some(id));
+        let previous_clause = previous_by_id.get(id);
+        if let Some(current_clause) = current_clause {
+            let previous_value = previous_clause.cloned().unwrap_or(Value::Null);
+            clause_diffs.push(json!({
+                "clause_id": id,
+                "name": current_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause"),
+                "status": if previous_clause.is_some() { "updated" } else { "added" },
+                "changed_fields": collect_version_diffs(&previous_value, current_clause)
+            }));
+        } else if let Some(previous_clause) = previous_clause {
+            clause_diffs.push(json!({
+                "clause_id": id,
+                "name": previous_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause"),
+                "status": "removed",
+                "changed_fields": []
+            }));
+        }
+    }
+    Value::Array(clause_diffs)
 }
 
 async fn write_playbook_change_history(
@@ -2783,7 +3591,7 @@ async fn build_playbook_json_with_openai(
         .post("https://api.openai.com/v1/responses")
         .bearer_auth(api_key)
         .json(&json!({
-            "model": "gpt-5.5",
+            "model": "gpt-4o-mini",
             "input": prompt,
         }))
         .send()

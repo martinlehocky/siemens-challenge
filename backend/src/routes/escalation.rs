@@ -60,6 +60,11 @@ pub struct ResolveEscalationRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct DeclineEscalationRequest {
+    pub reviewed_by: EscalationActor,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct EscalationItem {
     pub id: String,
     pub r#type: String,
@@ -105,6 +110,20 @@ pub struct EscalationQueueQuery {
 pub async fn create_escalation(
     Json(body): Json<CreateEscalationRequest>,
 ) -> Result<(StatusCode, Json<CreateEscalationResponse>), (StatusCode, String)> {
+    let (item, notification) = queue_escalation(body).await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateEscalationResponse {
+            item,
+            notification_result: notification,
+        }),
+    ))
+}
+
+pub async fn queue_escalation(
+    body: CreateEscalationRequest,
+) -> Result<(EscalationItem, NotificationMetadata), (StatusCode, String)> {
     validate_create_request(&body)?;
 
     let notification = notify_lawyer(&body);
@@ -120,13 +139,7 @@ pub async fn create_escalation(
     queue.push(item.clone());
     write_escalation_queue(&queue).await?;
 
-    Ok((
-        StatusCode::CREATED,
-        Json(CreateEscalationResponse {
-            item,
-            notification_result: notification,
-        }),
-    ))
+    Ok((item, notification))
 }
 
 #[utoipa::path(
@@ -180,6 +193,43 @@ pub async fn resolve_escalation(
     ))?;
 
     apply_resolution(&mut queue[idx], body.reviewed_by, Utc::now().to_rfc3339());
+    let item = queue[idx].clone();
+    write_escalation_queue(&queue).await?;
+
+    Ok(Json(item))
+}
+
+#[utoipa::path(
+    post,
+    path = "/escalations/{id}/decline",
+    params(("id" = String, Path, description = "Escalation review item ID")),
+    request_body = DeclineEscalationRequest,
+    responses(
+        (status = 200, description = "Escalation review item declined.", body = EscalationItem),
+        (status = 404, description = "Escalation review item not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Escalation"
+)]
+#[instrument(skip(body))]
+pub async fn decline_escalation(
+    Path(id): Path<String>,
+    Json(body): Json<DeclineEscalationRequest>,
+) -> Result<Json<EscalationItem>, (StatusCode, String)> {
+    validate_actor("reviewed_by", &body.reviewed_by)?;
+
+    let mut queue = read_escalation_queue().await?;
+    let idx = queue.iter().position(|entry| entry.id == id).ok_or((
+        StatusCode::NOT_FOUND,
+        "escalation item not found".to_string(),
+    ))?;
+
+    apply_review_status(
+        &mut queue[idx],
+        "declined",
+        body.reviewed_by,
+        Utc::now().to_rfc3339(),
+    );
     let item = queue[idx].clone();
     write_escalation_queue(&queue).await?;
 
@@ -251,7 +301,16 @@ fn build_escalation_item(
 }
 
 fn apply_resolution(item: &mut EscalationItem, reviewer: EscalationActor, reviewed_at: String) {
-    item.status = "resolved".to_string();
+    apply_review_status(item, "resolved", reviewer, reviewed_at);
+}
+
+fn apply_review_status(
+    item: &mut EscalationItem,
+    status: &str,
+    reviewer: EscalationActor,
+    reviewed_at: String,
+) {
+    item.status = status.to_string();
     item.reviewed_at = Some(reviewed_at);
     item.reviewed_by = Some(reviewer);
 }

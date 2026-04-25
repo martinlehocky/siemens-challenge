@@ -16,6 +16,21 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+The UI proxies backend requests to `http://127.0.0.1:3020` by default. Start the Rust
+backend from the repository root before opening tabular review:
+
+```bash
+cd ../../backend
+cargo run
+```
+
+Set `LIVEBOOK_BACKEND_URL` if the backend runs somewhere else. Agentation is disabled
+unless `NEXT_PUBLIC_AGENTATION_ENDPOINT` is set, for example:
+
+```bash
+NEXT_PUBLIC_AGENTATION_ENDPOINT=http://localhost:4747 npm run dev
+```
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

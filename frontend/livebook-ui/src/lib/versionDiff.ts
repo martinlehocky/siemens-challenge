@@ -43,7 +43,6 @@ export function buildVersionDiffRows(
     ["Escalation trigger", ["escalation_trigger"]],
     ["Always escalate", ["always_escalate"]],
     ["Keywords", ["keywords"]],
-    ["Review status", ["meta", "review_status"]],
   ];
 
   return fields.flatMap(([field, path]) => {

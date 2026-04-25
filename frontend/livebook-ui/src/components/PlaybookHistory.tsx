@@ -1,19 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  buildVersionDiffRows,
-  diffWords,
-  getPreviousVersionItem,
-  type VersionDiffRow,
-} from "@/lib/versionDiff";
-import HistoryNode, { type HistoryNodeData } from "./HistoryNode";
+import { diffWords, type VersionDiffRow } from "@/lib/versionDiff";
 
 const API_BASE = "/api/backend";
 
+interface PlaybookSummary {
+  id: string;
+  name: string;
+  law_type?: string;
+  party_name?: string;
+  clause_count: number;
+}
+
 interface Clause {
   clause_id: string;
+  original_clause_id?: string;
   name?: string;
+  clause_type?: string;
   positions?: {
     preferred?: string;
     fallback_1?: string;
@@ -23,44 +27,38 @@ interface Clause {
   escalation_trigger?: string;
   always_escalate?: boolean;
   keywords?: string[];
-  negotiation_history?: unknown[];
-  history?: ClauseHistory[];
   meta?: {
-    version?: number;
-    approved_by?: string;
     review_status?: string;
-    pending_evolve?: boolean;
-    version_id?: string;
-    previous_version_id?: string;
-    restored_from_version_id?: string;
+    version?: number;
   };
 }
 
-interface ClauseHistory {
-  version: number;
-  version_id?: string;
-  previous_version_id?: string;
-  approved_by?: string;
-  timestamp?: string;
-  action?: string;
-  fields_snapshot?: Partial<Clause>;
+interface ClauseDiff {
+  clause_id: string;
+  name: string;
+  status: "added" | "updated" | "removed";
+  changed_fields: VersionDiffRow[];
 }
 
-type ClauseHistoryMap = Record<string, ClauseHistory[]>;
-
-interface TimelineItem {
-  item: HistoryNodeData;
-  sortTime: number;
+interface PlaybookVersion {
+  version_id: string;
+  playbook_id: string;
+  major: number;
+  minor: number;
+  label: string;
+  action: string;
+  timestamp?: string;
+  changed_clause_ids?: string[];
+  diff_summary?: {
+    changed_clause_count?: number;
+  };
+  snapshot?: Clause[];
+  diff?: ClauseDiff[];
 }
 
 interface PlaybookHistoryProps {
   canRestore?: boolean;
   audience?: "business" | "lawyer";
-}
-
-interface VersionCompareResponse {
-  explanation: string;
-  changed_fields: VersionDiffRow[];
 }
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -89,155 +87,10 @@ function formatTimestamp(timestamp?: string) {
   });
 }
 
-function truncate(value: string, maxLength = 180) {
-  const compact = value.replace(/\s+/g, " ").trim();
-  if (compact.length <= maxLength) return compact;
-  return `${compact.slice(0, maxLength - 1).trimEnd()}...`;
-}
-
-function snapshotSummary(snapshot: Partial<Clause> | undefined) {
-  if (!snapshot) return "Historical clause snapshot";
-
-  const parts = [
-    snapshot.positions?.preferred ? `Preferred: ${snapshot.positions.preferred}` : null,
-    snapshot.positions?.fallback_1 ? `Fallback 1: ${snapshot.positions.fallback_1}` : null,
-    snapshot.positions?.fallback_2 ? `Fallback 2: ${snapshot.positions.fallback_2}` : null,
-    snapshot.red_line ? `Red line: ${snapshot.red_line}` : null,
-    snapshot.escalation_trigger ? `Escalation: ${snapshot.escalation_trigger}` : null,
-  ].filter((part): part is string => Boolean(part));
-
-  if (parts.length === 0) return "Historical clause snapshot";
-  return truncate(parts.join(" · "));
-}
-
-function snapshotForOverview(
-  clause: Clause,
-  snapshot: Partial<Clause> | undefined
-): Record<string, unknown> {
-  const overview = { ...clause, ...(snapshot ?? {}) } as Record<string, unknown>;
-  delete overview.history;
-  return overview as Record<string, unknown>;
-}
-
-function historySortTime(timestamp?: string) {
-  if (!timestamp) return 0;
-  const time = new Date(timestamp).getTime();
-  return Number.isNaN(time) ? 0 : time;
-}
-
-function newestHistoryEntry(entries: ClauseHistory[]) {
-  return entries.reduce<ClauseHistory | undefined>((newest, entry) => {
-    if (!newest) return entry;
-    return historySortTime(entry.timestamp) > historySortTime(newest.timestamp)
-      ? entry
-      : newest;
-  }, undefined);
-}
-
-function buildHistoryItem(
-  clause: Clause,
-  entry: ClauseHistory
-): TimelineItem {
-  const clauseName = entry.fields_snapshot?.name ?? clause.name ?? clause.clause_id;
-  const action = entry.action ?? "change";
-  const date = formatTimestamp(entry.timestamp);
-  const snapshot = snapshotForOverview(clause, entry.fields_snapshot);
-  const snapshotMeta = getRecord(snapshot.meta);
-  const versionId = historyVersionId(clause, entry, snapshotMeta);
-
-  return {
-    sortTime: historySortTime(entry.timestamp),
-    item: {
-      id: `${clause.clause_id}:${versionId ?? entry.version}:${entry.timestamp ?? "no-timestamp"}`,
-      clauseId: clause.clause_id,
-      clauseName,
-      version: `v${entry.version}`,
-      versionNumber: entry.version,
-      versionId,
-      previousVersionId:
-        entry.previous_version_id ??
-        (typeof snapshotMeta?.previous_version_id === "string"
-          ? snapshotMeta.previous_version_id
-          : syntheticPreviousHistoryVersionId(clause, entry.version)),
-      date,
-      timestampLabel: action === "restore" ? "Restored" : "Created",
-      author: entry.approved_by ? `Approved by ${entry.approved_by}` : "Unknown approver",
-      action,
-      summary: snapshotSummary(entry.fields_snapshot),
-      isActive: false,
-      isCurrent: false,
-      snapshot,
-    },
-  };
-}
-
-function historyVersionId(
-  clause: Clause,
-  entry: ClauseHistory,
-  snapshotMeta: Record<string, unknown> | null
-) {
-  if (entry.version_id) return entry.version_id;
-  const snapshotVersionId =
-    typeof snapshotMeta?.version_id === "string" ? snapshotMeta.version_id : undefined;
-  const snapshotVersion =
-    typeof snapshotMeta?.version === "number" ? snapshotMeta.version : undefined;
-  if (
-    snapshotVersionId &&
-    snapshotVersionId !== clause.meta?.version_id &&
-    snapshotVersion === entry.version
-  ) {
-    return snapshotVersionId;
-  }
-  return `${clause.clause_id}:v${entry.version}`;
-}
-
-function syntheticPreviousHistoryVersionId(clause: Clause, version: number) {
-  return version > 1 ? `${clause.clause_id}:v${version - 1}` : undefined;
-}
-
-function buildCurrentHistoryItem(
-  clause: Clause,
-  entries: ClauseHistory[]
-): TimelineItem | null {
-  const currentVersion = clause.meta?.version ?? 1;
-  const currentVersionMarker =
-    newestHistoryEntry(entries.filter((entry) => entry.version === currentVersion)) ??
-    newestHistoryEntry(entries);
-  const action = currentVersionMarker?.action ?? "current";
-  const approvedBy = clause.meta?.approved_by || currentVersionMarker?.approved_by;
-  const sortTime = currentVersionMarker?.timestamp
-    ? historySortTime(currentVersionMarker.timestamp)
-    : Number.MAX_SAFE_INTEGER;
-
-  return {
-    sortTime,
-    item: {
-      id: `${clause.clause_id}:current:${currentVersion}:${
-        clause.meta?.version_id ?? currentVersionMarker?.timestamp ?? "no-timestamp"
-      }`,
-      clauseId: clause.clause_id,
-      clauseName: clause.name ?? clause.clause_id,
-      version: `v${currentVersion}`,
-      versionNumber: currentVersion,
-      versionId: clause.meta?.version_id,
-      previousVersionId:
-        clause.meta?.previous_version_id ??
-        syntheticPreviousHistoryVersionId(clause, currentVersion),
-      date: formatTimestamp(currentVersionMarker?.timestamp),
-      timestampLabel: action === "restore" ? "Restored" : "Activated",
-      author: approvedBy ? `Approved by ${approvedBy}` : "Current playbook version",
-      action,
-      summary: snapshotSummary(clause),
-      isActive: false,
-      isCurrent: true,
-      snapshot: snapshotForOverview(clause, clause),
-    },
-  };
-}
-
-function getRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
+function formatAction(action: string) {
+  return action
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function formatFieldValue(value: unknown) {
@@ -247,29 +100,12 @@ function formatFieldValue(value: unknown) {
   return String(value);
 }
 
-function formatFieldLabel(key: string) {
-  return key
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function MetaTile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-        {label}
-      </p>
-      <p className="mt-1 truncate text-sm font-medium text-slate-800">{value}</p>
-    </div>
-  );
-}
-
 function DiffRow({ row }: { row: VersionDiffRow }) {
   const diff = diffWords(row.from, row.to);
   return (
     <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
       <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
-        <h4 className="text-sm font-semibold text-slate-900">{row.field}</h4>
+        <h5 className="text-sm font-semibold text-slate-900">{row.field}</h5>
         <span className="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">
           Changed
         </span>
@@ -320,35 +156,132 @@ function DiffRow({ row }: { row: VersionDiffRow }) {
   );
 }
 
+function VersionCard({
+  version,
+  active,
+  onOpen,
+}: {
+  version: PlaybookVersion;
+  active: boolean;
+  onOpen: (version: PlaybookVersion) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(version)}
+      className={`w-full rounded-lg bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
+        active
+          ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
+          : "border border-slate-200 border-l-4 border-l-slate-300"
+      }`}
+    >
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <span className="rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
+          {version.label}
+        </span>
+        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+          {version.diff_summary?.changed_clause_count ?? version.changed_clause_ids?.length ?? 0} changes
+        </span>
+      </div>
+      <p className="text-sm font-semibold text-slate-900">
+        {formatAction(version.action)}
+      </p>
+      <p className="mt-1 text-xs text-slate-500">{formatTimestamp(version.timestamp)}</p>
+      <p className="mt-3 font-mono text-[11px] text-slate-500">{version.version_id}</p>
+    </button>
+  );
+}
+
+function ClauseSnapshotCard({ clause }: { clause: Clause }) {
+  return (
+    <article className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="font-mono text-xs text-slate-500">
+            {clause.original_clause_id ?? clause.clause_id}
+          </p>
+          <h5 className="mt-1 text-sm font-semibold text-slate-900">
+            {clause.name ?? "Unnamed clause"}
+          </h5>
+        </div>
+        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-500">
+          {clause.meta?.review_status ?? "unknown"}
+        </span>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Preferred:</span>{" "}
+          {formatFieldValue(clause.positions?.preferred)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Fallback 1:</span>{" "}
+          {formatFieldValue(clause.positions?.fallback_1)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Fallback 2:</span>{" "}
+          {formatFieldValue(clause.positions?.fallback_2)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600">
+          <span className="font-semibold text-slate-800">Always escalate:</span>{" "}
+          {formatFieldValue(clause.always_escalate)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
+          <span className="font-semibold text-slate-800">Red line:</span>{" "}
+          {formatFieldValue(clause.red_line)}
+        </p>
+        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
+          <span className="font-semibold text-slate-800">Escalation:</span>{" "}
+          {formatFieldValue(clause.escalation_trigger)}
+        </p>
+      </div>
+    </article>
+  );
+}
+
 export default function PlaybookHistory({
   canRestore = true,
   audience = "business",
 }: PlaybookHistoryProps) {
-  const [clauses, setClauses] = useState<Clause[]>([]);
-  const [clauseHistory, setClauseHistory] = useState<ClauseHistoryMap>({});
+  void canRestore;
+  void audience;
+  const [playbooks, setPlaybooks] = useState<PlaybookSummary[]>([]);
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState("");
+  const [versions, setVersions] = useState<PlaybookVersion[]>([]);
+  const [overview, setOverview] = useState<PlaybookVersion | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [restoringId, setRestoringId] = useState<string | null>(null);
-  const [overviewItem, setOverviewItem] = useState<HistoryNodeData | null>(null);
-  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
-  const [isExplaining, setIsExplaining] = useState(false);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  const loadHistory = useCallback(async () => {
+  const selectedPlaybook = useMemo(
+    () => playbooks.find((playbook) => playbook.id === selectedPlaybookId),
+    [playbooks, selectedPlaybookId]
+  );
+
+  const loadPlaybooks = useCallback(async () => {
     setIsLoading(true);
     try {
-      const clauseList = await apiJson<Clause[]>("/playbook");
-      const historyPairs = await Promise.all(
-        clauseList.map(async (clause) => {
-          const history = await apiJson<ClauseHistory[]>(
-            `/playbook/${encodeURIComponent(clause.clause_id)}/history`
-          );
-          return [clause.clause_id, history] as const;
-        })
-      );
+      const list = await apiJson<PlaybookSummary[]>("/playbooks");
+      setPlaybooks(list);
+      setSelectedPlaybookId((current) => current || list[0]?.id || "");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-      setClauses(clauseList);
-      setClauseHistory(Object.fromEntries(historyPairs));
+  const loadVersions = useCallback(async (playbookId: string) => {
+    if (!playbookId) {
+      setVersions([]);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const list = await apiJson<PlaybookVersion[]>(
+        `/playbooks/${encodeURIComponent(playbookId)}/versions`
+      );
+      setVersions(list);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -358,117 +291,64 @@ export default function PlaybookHistory({
   }, []);
 
   useEffect(() => {
-    const initial = window.setTimeout(() => {
-      void loadHistory();
+    const timeout = window.setTimeout(() => {
+      void loadPlaybooks();
     }, 0);
-    return () => window.clearTimeout(initial);
-  }, [loadHistory]);
+    return () => window.clearTimeout(timeout);
+  }, [loadPlaybooks]);
 
-  const historyItems = useMemo(() => {
-    const timelineItems = clauses.flatMap((clause) => {
-      const entries = clauseHistory[clause.clause_id] ?? clause.history ?? [];
-      const currentVersion = clause.meta?.version ?? 1;
-      const currentItem = buildCurrentHistoryItem(clause, entries);
-      const historicalItems = entries
-        .filter((entry) => entry.version !== currentVersion)
-        .map((entry) => buildHistoryItem(clause, entry));
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      void loadVersions(selectedPlaybookId);
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [loadVersions, selectedPlaybookId]);
 
-      return currentItem ? [currentItem, ...historicalItems] : historicalItems;
-    });
-
-    timelineItems.sort((a, b) => {
-      if (b.sortTime !== a.sortTime) return b.sortTime - a.sortTime;
-      return b.item.versionNumber - a.item.versionNumber;
-    });
-
-    return timelineItems.map(({ item }, index) => ({
-      ...item,
-      isActive: index === 0,
-    }));
-  }, [clauseHistory, clauses]);
-
-  const overviewMeta = getRecord(overviewItem?.snapshot.meta);
-  const previousOverviewItem = useMemo(
-    () => (overviewItem ? getPreviousVersionItem(overviewItem, historyItems) : null),
-    [historyItems, overviewItem]
-  );
-  const diffRows = useMemo(
-    () =>
-      overviewItem
-        ? buildVersionDiffRows(previousOverviewItem?.snapshot, overviewItem.snapshot)
-        : [],
-    [overviewItem, previousOverviewItem]
-  );
-
-  const restoreVersion = useCallback(
-    async (item: HistoryNodeData) => {
-      const confirmed = window.confirm(
-        `Restore ${item.clauseName} to ${item.version}?`
-      );
-      if (!confirmed) return;
-
-      setRestoringId(item.id);
-      setNotice(null);
-      try {
-        await apiJson<Clause>(
-          `/playbook/${encodeURIComponent(item.clauseId)}/restore/${item.versionNumber}`,
-          { method: "POST" }
-        );
-        await loadHistory();
-        setNotice(`${item.clauseName} restored to ${item.version}.`);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setRestoringId(null);
-      }
-    },
-    [loadHistory]
-  );
-
-  const explainDiff = useCallback(async () => {
-    if (!overviewItem?.versionId || !previousOverviewItem?.versionId) return;
-    setIsExplaining(true);
-    setAiExplanation(null);
+  const openVersion = useCallback(async (version: PlaybookVersion) => {
+    setIsLoadingDetail(true);
     try {
-      const response = await apiJson<VersionCompareResponse>(
-        "/playbook/versions/compare/explain",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            from_version_id: previousOverviewItem.versionId,
-            to_version_id: overviewItem.versionId,
-            audience,
-            question: "Explain this version difference from the version history diff modal.",
-          }),
-        }
+      const detail = await apiJson<PlaybookVersion>(
+        `/playbooks/${encodeURIComponent(version.playbook_id)}/versions/${encodeURIComponent(
+          version.version_id
+        )}`
       );
-      setAiExplanation(response.explanation);
+      setOverview(detail);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setIsExplaining(false);
+      setIsLoadingDetail(false);
     }
-  }, [audience, overviewItem, previousOverviewItem]);
-
-  const openDiff = useCallback((item: HistoryNodeData) => {
-    setOverviewItem(item);
-    setAiExplanation(null);
   }, []);
 
   return (
     <div className="flex h-screen flex-col bg-gray-50">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-slate-900">
-            Version History
-          </h2>
+          <h2 className="text-lg font-semibold text-slate-900">Version History</h2>
           <p className="text-sm text-slate-500">
-            Track playbook evolution and restore previous clause versions
+            Track playbook evolution by selected playbook
           </p>
         </div>
-        <div className="flex items-center gap-2 rounded-full border border-siemens/20 bg-siemens-pale px-3 py-1.5 text-sm font-medium text-siemens-dark">
-          <i className="ri-git-branch-line"></i>
-          {historyItems.length} Versions
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={selectedPlaybookId}
+            onChange={(event) => {
+              setSelectedPlaybookId(event.target.value);
+              setOverview(null);
+            }}
+            className="min-w-72 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            {playbooks.map((playbook) => (
+              <option key={playbook.id} value={playbook.id}>
+                {playbook.name} ({playbook.clause_count})
+              </option>
+            ))}
+          </select>
+          <div className="flex items-center gap-2 rounded-full border border-siemens/20 bg-siemens-pale px-3 py-1.5 text-sm font-medium text-siemens-dark">
+            <i className="ri-git-branch-line"></i>
+            {versions.length} Versions
+          </div>
         </div>
       </header>
 
@@ -478,7 +358,7 @@ export default function PlaybookHistory({
             <span>{error}</span>
             <button
               type="button"
-              onClick={() => void loadHistory()}
+              onClick={() => void loadVersions(selectedPlaybookId)}
               className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700"
             >
               Retry
@@ -486,17 +366,19 @@ export default function PlaybookHistory({
           </div>
         )}
 
-        {notice && (
-          <div className="mb-4 shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-            {notice}
+        {selectedPlaybook && (
+          <div className="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+            <span className="font-semibold text-slate-900">{selectedPlaybook.name}</span>{" "}
+            · {selectedPlaybook.law_type ?? "General Commercial"} ·{" "}
+            {selectedPlaybook.party_name ?? "Opposite party"}
           </div>
         )}
 
-        {isLoading && historyItems.length === 0 ? (
+        {isLoading && versions.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-slate-500">
             Loading version history...
           </div>
-        ) : historyItems.length === 0 ? (
+        ) : versions.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
             No versions yet
           </div>
@@ -504,29 +386,27 @@ export default function PlaybookHistory({
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200 bg-slate-50/70">
             <div className="w-max min-w-full px-6 py-8">
               <div className="relative flex w-max min-w-full items-start gap-8">
-                {historyItems.length > 1 && (
+                {versions.length > 1 && (
                   <div className="absolute left-44 right-44 top-5 h-0.5 bg-slate-200" />
                 )}
-                {historyItems.map((item) => (
+                {versions.map((version, index) => (
                   <div
-                    key={item.id}
+                    key={version.version_id}
                     className="relative flex w-[22rem] shrink-0 flex-col items-center"
                   >
                     <div
                       className={`z-10 mb-6 flex h-10 w-10 items-center justify-center rounded-full border-4 bg-white ${
-                        item.isActive
+                        index === 0
                           ? "border-siemens text-siemens"
                           : "border-slate-300 text-slate-400"
                       }`}
                     >
-                      <i className={item.isActive ? "ri-checkbox-circle-fill" : "ri-circle-line"} />
+                      <i className={index === 0 ? "ri-checkbox-circle-fill" : "ri-circle-line"} />
                     </div>
-                    <HistoryNode
-                      data={item}
-                      canRevert={canRestore && !item.isCurrent}
-                      isReverting={restoringId === item.id}
-                      onViewOverview={openDiff}
-                      onRevert={restoreVersion}
+                    <VersionCard
+                      version={version}
+                      active={index === 0}
+                      onOpen={(item) => void openVersion(item)}
                     />
                   </div>
                 ))}
@@ -536,25 +416,25 @@ export default function PlaybookHistory({
         )}
       </main>
 
-      {overviewItem && (
+      {overview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-6">
-          <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+          <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
             <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide text-siemens-dark">
-                  Version diff
+                  Playbook version
                 </p>
                 <h3 className="mt-1 text-lg font-semibold text-slate-900">
-                  {overviewItem.version} · {overviewItem.clauseName}
+                  {overview.label} · {selectedPlaybook?.name ?? overview.playbook_id}
                 </h3>
                 <p className="mt-1 font-mono text-xs text-slate-500">
-                  {previousOverviewItem?.versionId ?? "No previous version"} →{" "}
-                  {overviewItem.versionId ?? "Unknown version ID"}
+                  {overview.version_id} · {formatAction(overview.action)} ·{" "}
+                  {formatTimestamp(overview.timestamp)}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setOverviewItem(null)}
+                onClick={() => setOverview(null)}
                 className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
                 aria-label="Close overview"
               >
@@ -563,54 +443,73 @@ export default function PlaybookHistory({
             </div>
 
             <div className="min-h-0 overflow-auto px-6 py-5">
-              <div className="mb-5 grid gap-3 sm:grid-cols-4">
-                <MetaTile label="Clause ID" value={formatFieldValue(overviewItem.snapshot.clause_id)} />
-                <MetaTile label="Status" value={formatFieldValue(overviewMeta?.review_status)} />
-                <MetaTile label="Action" value={formatFieldLabel(overviewItem.action)} />
-                <MetaTile label="Created" value={overviewItem.date} />
-              </div>
-
-              {!previousOverviewItem ? (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-                  This is first tracked version for this clause, so no previous version exists.
-                </div>
-              ) : diffRows.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-                  No tracked playbook fields changed between these versions.
-                </div>
+              {isLoadingDetail ? (
+                <div className="p-6 text-sm text-slate-500">Loading version...</div>
               ) : (
-                <div className="space-y-4">
-                  {diffRows.map((row) => (
-                    <DiffRow key={row.field} row={row} />
-                  ))}
-                </div>
-              )}
+                <>
+                  <section className="mb-6">
+                    <div className="mb-3 flex items-center gap-2">
+                      <i className="ri-git-compare-line text-siemens"></i>
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Changed clauses
+                      </h4>
+                    </div>
+                    {!overview.diff || overview.diff.length === 0 ? (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                        No tracked clause changes for this version.
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {overview.diff.map((clause) => (
+                          <section
+                            key={`${clause.clause_id}-${clause.status}`}
+                            className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+                          >
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <p className="font-mono text-xs text-slate-500">
+                                  {clause.clause_id}
+                                </p>
+                                <h5 className="mt-1 text-sm font-semibold text-slate-900">
+                                  {clause.name}
+                                </h5>
+                              </div>
+                              <span className="rounded bg-white px-2 py-1 text-xs font-semibold text-slate-600">
+                                {clause.status}
+                              </span>
+                            </div>
+                            {clause.changed_fields.length === 0 ? (
+                              <p className="text-sm text-slate-500">
+                                Clause {clause.status}.
+                              </p>
+                            ) : (
+                              <div className="space-y-3">
+                                {clause.changed_fields.map((row) => (
+                                  <DiffRow key={row.field} row={row} />
+                                ))}
+                              </div>
+                            )}
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </section>
 
-              <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">
-                      AI difference explanation
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      Uses the visible version IDs from this comparison
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void explainDiff()}
-                    disabled={!previousOverviewItem || !overviewItem.versionId || isExplaining}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isExplaining ? "Explaining..." : "Ask AI"}
-                  </button>
-                </div>
-                {aiExplanation && (
-                  <p className="mt-3 whitespace-pre-wrap rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm leading-relaxed text-cyan-900">
-                    {aiExplanation}
-                  </p>
-                )}
-              </div>
+                  <section>
+                    <div className="mb-3 flex items-center gap-2">
+                      <i className="ri-book-open-line text-siemens"></i>
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Full playbook snapshot
+                      </h4>
+                    </div>
+                    <div className="space-y-3">
+                      {(overview.snapshot ?? []).map((clause) => (
+                        <ClauseSnapshotCard key={clause.clause_id} clause={clause} />
+                      ))}
+                    </div>
+                  </section>
+                </>
+              )}
             </div>
           </div>
         </div>

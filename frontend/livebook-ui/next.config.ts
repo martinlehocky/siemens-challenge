@@ -1,15 +1,17 @@
 import type { NextConfig } from "next";
 
+const backendUrl = process.env.LIVEBOOK_BACKEND_URL ?? "http://127.0.0.1:3020";
+
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
         source: "/api/backend/:path*",
-        destination: "http://localhost:3020/:path*",
+        destination: `${backendUrl}/:path*`,
       },
       {
         source: "/api/question",
-        destination: "http://localhost:3020/question",
+        destination: `${backendUrl}/question`,
       },
     ];
   },

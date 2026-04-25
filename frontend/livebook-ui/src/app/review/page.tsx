@@ -142,6 +142,42 @@ function actorName(actor: EscalationActor) {
   return actor.display_name || actor.email || "Business User";
 }
 
+function tabularReviewTitle(item: EscalationItem) {
+  const deviationCount = item.answer.match(/found (\d+) deviation/i)?.[1];
+  const files = item.answer.match(/Files:\s*(.+)$/i)?.[1]?.trim();
+
+  if (item.created_from.source === "tabular_review") {
+    if (deviationCount && files) return `${deviationCount} deviations in ${files}`;
+    if (deviationCount) return `${deviationCount} tabular review deviations`;
+    return "Tabular review needs legal review";
+  }
+
+  return item.clause_ref || "Chat escalation";
+}
+
+function clauseRefParts(clauseRef: string) {
+  return clauseRef
+    .split(/,\s+(?=[^,\s]+:)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function shortClauseLabel(value: string) {
+  const withoutPlaybookPrefix = value.includes(":")
+    ? value.slice(value.indexOf(":") + 1)
+    : value;
+  const match = withoutPlaybookPrefix.match(/^([A-Z]+-\d+)\s+(.+)$/);
+  if (!match) return withoutPlaybookPrefix;
+
+  const [, clauseId, title] = match;
+  return `${clauseId}: ${title.split(":")[0]}`;
+}
+
+function escalationClauseLabels(clauseRef: string) {
+  const labels = clauseRefParts(clauseRef).map(shortClauseLabel);
+  return labels.length > 0 ? labels : ["Referenced clause"];
+}
+
 function sourceFilesLabel(files?: string[]) {
   if (!files || files.length === 0) return "";
   if (files.length === 1) return files[0];
@@ -165,10 +201,13 @@ function clauseAttentionReason(clause: ReviewClause) {
 }
 
 function clauseNeedsAttention(clause: ReviewClause) {
+  const reviewStatus = clause.meta?.review_status ?? "pending";
+  if (reviewStatus === "declined") return false;
+
   return (
     clause.low_confidence ||
     clause.meta?.pending_evolve ||
-    (clause.meta?.review_status ?? "pending") !== "approved"
+    reviewStatus !== "approved"
   );
 }
 
@@ -182,6 +221,7 @@ export default function ReviewPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState<"next" | "prev">("next");
+  const [detailOpen, setDetailOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -221,12 +261,12 @@ export default function ReviewPage() {
     const escalationItems: ReviewItem[] = escalations.map((item) => ({
       type: "escalation",
       id: item.id,
-      title: item.clause_ref || "Chat escalation",
+      title: tabularReviewTitle(item),
       status: item.status,
       createdAt: item.created_at,
       createdBy: actorName(item.created_by),
       createdFrom: item.created_from.source || "chat",
-      playbookName: item.clause_ref || "Referenced clause",
+      playbookName: escalationClauseLabels(item.clause_ref).join(", "),
       counterparty: actorName(item.created_by),
       sourceLabel: `${item.created_from.source || "chat"} · ${item.created_from.message_id}`,
       reason: "Chat escalation",
@@ -269,11 +309,13 @@ export default function ReviewPage() {
 
   const goNext = useCallback(() => {
     setDirection("next");
+    setDetailOpen(true);
     setActiveIndex((index) => Math.min(index + 1, Math.max(items.length - 1, 0)));
   }, [items.length]);
 
   const goPrev = useCallback(() => {
     setDirection("prev");
+    setDetailOpen(true);
     setActiveIndex((index) => Math.max(index - 1, 0));
   }, []);
 
@@ -281,6 +323,7 @@ export default function ReviewPage() {
     (index: number) => {
       setDirection(index >= boundedActiveIndex ? "next" : "prev");
       setActiveIndex(index);
+      setDetailOpen(true);
     },
     [boundedActiveIndex]
   );
@@ -297,16 +340,11 @@ export default function ReviewPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [goNext, goPrev]);
 
-  async function save(clauseId: string) {
-    try {
-      await apiJson(`/playbook/${encodeURIComponent(clauseId)}`, {
-        method: "PATCH",
-        body: drafts[clauseId],
-      });
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+  async function persistDraft(clauseId: string) {
+    await apiJson(`/playbook/${encodeURIComponent(clauseId)}`, {
+      method: "PATCH",
+      body: drafts[clauseId],
+    });
   }
 
   function draftFor(clause: ReviewClause) {
@@ -325,11 +363,26 @@ export default function ReviewPage() {
 
   async function approve(clauseId: string) {
     try {
+      await persistDraft(clauseId);
       await apiJson(`/playbook/${encodeURIComponent(clauseId)}/approve`, {
         method: "POST",
         body: JSON.stringify({ approved_by: "lawyer" }),
       });
       await refresh();
+      setDetailOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function decline(clauseId: string) {
+    try {
+      await apiJson(`/playbook/${encodeURIComponent(clauseId)}/decline`, {
+        method: "POST",
+        body: JSON.stringify({ declined_by: "lawyer" }),
+      });
+      await refresh();
+      setDetailOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -349,6 +402,27 @@ export default function ReviewPage() {
         }),
       });
       await refresh();
+      setDetailOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function declineEscalation(id: string) {
+    try {
+      await apiJson(`/escalations/${encodeURIComponent(id)}/decline`, {
+        method: "POST",
+        body: JSON.stringify({
+          reviewed_by: {
+            user_id: "local-lawyer",
+            display_name: "Legal Counsel",
+            email: "legal.counsel@siemens.com",
+            role: "lawyer",
+          },
+        }),
+      });
+      await refresh();
+      setDetailOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -366,24 +440,32 @@ export default function ReviewPage() {
                 : `${dashboardStats.total} items need attention`}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={goPrev}
-              disabled={boundedActiveIndex === 0 || items.length === 0}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
-            >
-              <i className="ri-arrow-left-line mr-1" />
-              Previous
-            </button>
-            <button
-              onClick={goNext}
-              disabled={boundedActiveIndex >= items.length - 1}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
-            >
-              Next
-              <i className="ri-arrow-right-line ml-1" />
-            </button>
-          </div>
+          {detailOpen && activeItem && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setDetailOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
+              >
+                <i className="ri-arrow-left-line mr-1" />
+                Back to queue
+              </button>
+              <button
+                onClick={goPrev}
+                disabled={boundedActiveIndex === 0 || items.length === 0}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                onClick={goNext}
+                disabled={boundedActiveIndex >= items.length - 1}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
+              >
+                Next
+                <i className="ri-arrow-right-line ml-1" />
+              </button>
+            </div>
+          )}
         </header>
 
         {error && (
@@ -396,62 +478,62 @@ export default function ReviewPage() {
           <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
             Loading review queue...
           </div>
-        ) : !activeItem ? (
+        ) : items.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
             No clauses or escalations are available for review.
           </div>
+        ) : !detailOpen || !activeItem ? (
+          <AttentionDashboard
+            items={items}
+            activeIndex={boundedActiveIndex}
+            stats={dashboardStats}
+            onSelect={selectItem}
+          />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-4">
-            <AttentionDashboard
-              items={items}
-              activeIndex={boundedActiveIndex}
-              stats={dashboardStats}
-              onSelect={selectItem}
-            />
-            <section
-              key={activeItem.id}
-              className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+          <section
+            key={activeItem.id}
+            className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
+                <h2 className="text-xl font-semibold">{activeItem.title}</h2>
+                <p className="mt-1 text-sm text-slate-500">{activeItem.reason}</p>
+              </div>
+              <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-3">
                 <div>
-                  <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
-                  <h2 className="text-xl font-semibold">{activeItem.title}</h2>
-                  <p className="mt-1 text-sm text-slate-500">{activeItem.reason}</p>
+                  <dt className="font-semibold text-slate-700">Created</dt>
+                  <dd>{formatDate(activeItem.createdAt)}</dd>
                 </div>
-                <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-3">
-                  <div>
-                    <dt className="font-semibold text-slate-700">Created</dt>
-                    <dd>{formatDate(activeItem.createdAt)}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-700">By</dt>
-                    <dd>{activeItem.createdBy}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold text-slate-700">Source</dt>
-                    <dd>{activeItem.sourceLabel || activeItem.createdFrom}</dd>
-                  </div>
-                </dl>
-              </div>
+                <div>
+                  <dt className="font-semibold text-slate-700">By</dt>
+                  <dd>{activeItem.createdBy}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-700">Source</dt>
+                  <dd>{activeItem.sourceLabel || activeItem.createdFrom}</dd>
+                </div>
+              </dl>
+            </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto pt-4">
-                {activeItem.type === "escalation" ? (
-                  <EscalationReview
-                    escalation={activeItem.escalation}
-                    onResolve={() => resolveEscalation(activeItem.escalation.id)}
-                  />
-                ) : (
-                  <ClauseReview
-                    clause={activeItem.clause}
-                    draft={draftFor(activeItem.clause)}
-                    updateDraft={updateDraft}
-                    onSave={() => save(activeItem.clause.clause_id)}
-                    onApprove={() => approve(activeItem.clause.clause_id)}
-                  />
-                )}
-              </div>
-            </section>
-          </div>
+            <div className="min-h-0 flex-1 overflow-y-auto pt-4">
+              {activeItem.type === "escalation" ? (
+                <EscalationReview
+                  escalation={activeItem.escalation}
+                  onApprove={() => resolveEscalation(activeItem.escalation.id)}
+                  onDecline={() => declineEscalation(activeItem.escalation.id)}
+                />
+              ) : (
+                <ClauseReview
+                  clause={activeItem.clause}
+                  draft={draftFor(activeItem.clause)}
+                  updateDraft={updateDraft}
+                  onApprove={() => approve(activeItem.clause.clause_id)}
+                  onDecline={() => decline(activeItem.clause.clause_id)}
+                />
+              )}
+            </div>
+          </section>
         )}
       </div>
     </main>
@@ -484,7 +566,7 @@ function AttentionDashboard({
   ];
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {cards.map((card) => (
           <div key={card.label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
@@ -494,7 +576,7 @@ function AttentionDashboard({
         ))}
       </div>
 
-      <div className="mt-4 max-h-52 overflow-y-auto rounded-lg border border-slate-100">
+      <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-100">
         <table className="w-full min-w-[920px] border-collapse text-left text-sm">
           <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-500">
             <tr>
@@ -536,10 +618,12 @@ function AttentionDashboard({
 
 function EscalationReview({
   escalation,
-  onResolve,
+  onApprove,
+  onDecline,
 }: {
   escalation: EscalationItem;
-  onResolve: () => void;
+  onApprove: () => void;
+  onDecline: () => void;
 }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
@@ -574,8 +658,14 @@ function EscalationReview({
               <dd>{escalation.notification?.status ?? "queued"}</dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold text-slate-500">Clause</dt>
-              <dd>{escalation.clause_ref}</dd>
+              <dt className="text-xs font-semibold text-slate-500">Clauses</dt>
+              <dd>
+                <ul className="space-y-1">
+                  {escalationClauseLabels(escalation.clause_ref).map((label) => (
+                    <li key={label}>{label}</li>
+                  ))}
+                </ul>
+              </dd>
             </div>
             <div>
               <dt className="text-xs font-semibold text-slate-500">Position</dt>
@@ -583,12 +673,20 @@ function EscalationReview({
             </div>
           </dl>
         </section>
-        <button
-          onClick={onResolve}
-          className="w-full rounded-lg bg-siemens px-4 py-3 text-sm font-semibold text-white"
-        >
-          Resolve Escalation
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={onDecline}
+            className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700"
+          >
+            Decline
+          </button>
+          <button
+            onClick={onApprove}
+            className="rounded-lg bg-siemens px-4 py-3 text-sm font-semibold text-white"
+          >
+            Approve
+          </button>
+        </div>
       </aside>
     </div>
   );
@@ -598,8 +696,8 @@ function ClauseReview({
   clause,
   draft,
   updateDraft,
-  onSave,
   onApprove,
+  onDecline,
 }: {
   clause: ReviewClause;
   draft: ReturnType<typeof clauseDraft>;
@@ -607,8 +705,8 @@ function ClauseReview({
     clauseId: string,
     updater: (draft: ReturnType<typeof clauseDraft>) => ReturnType<typeof clauseDraft>
   ) => void;
-  onSave: () => void;
   onApprove: () => void;
+  onDecline: () => void;
 }) {
   return (
     <>
@@ -698,12 +796,12 @@ function ClauseReview({
           Always escalate
         </label>
       </div>
-      <div className="mt-5 flex gap-2">
+      <div className="mt-5 flex justify-end gap-2">
         <button
-          onClick={onSave}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+          onClick={onDecline}
+          className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
         >
-          Save edits
+          Decline
         </button>
         <button
           onClick={onApprove}

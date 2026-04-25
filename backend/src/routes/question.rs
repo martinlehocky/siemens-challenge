@@ -1,6 +1,7 @@
 use axum::{Json, extract::Query, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use tokio::fs;
 use tracing::{info, instrument, warn};
 use utoipa::ToSchema;
@@ -89,6 +90,11 @@ async fn answer_question(
     }
 
     let playbook = load_approved_playbook_context().await?;
+    let history_turns = body.history.unwrap_or_default();
+
+    if let Some(answer) = clarification_answer(&body.q, &history_turns, &playbook) {
+        return Ok((StatusCode::OK, Json(answer)));
+    }
 
     let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| {
         (
@@ -104,9 +110,7 @@ async fn answer_question(
         )
     })?;
 
-    let history = body
-        .history
-        .unwrap_or_default()
+    let history = history_turns
         .into_iter()
         .rev()
         .take(10)
@@ -120,10 +124,11 @@ async fn answer_question(
     let prompt = format!(
         "You answer business contract questions from the approved playbook clauses only.\n\
          Return only JSON with this exact shape:\n\
-         {{\"answer\":\"plain-language answer ending with an action statement\",\"clause_ref\":\"clause ID and name\",\"position_used\":\"preferred|fallback_1|fallback_2\",\"escalation_required\":false,\"next_action\":\"one-sentence instruction\"}}\n\
+         {{\"answer\":\"plain-language answer ending with an action statement\",\"clause_ref\":\"clause ID and name or Clarification required\",\"position_used\":\"preferred|fallback_1|fallback_2|clarification\",\"escalation_required\":false,\"next_action\":\"one-sentence instruction\"}}\n\
          Rules:\n\
          - Use only clauses included under APPROVED PLAYBOOK. Do not infer from missing, pending, rejected, or unapproved clauses.\n\
          - Use prior history when it changes what the follow-up question means.\n\
+         - If the relevant playbook, opposite party, or legal area is unclear, ask a short clarifying question instead of guessing. Use clause_ref `Clarification required` and position_used `clarification`.\n\
          - If escalation is required, set escalation_required true and start answer with `⚠ ESCALATION REQUIRED:`.\n\
          - No markdown fences and no text outside the JSON object.\n\n\
          RECENT HISTORY:\n{history}\n\n\
@@ -133,11 +138,12 @@ async fn answer_question(
     );
 
     let client = reqwest::Client::new();
+    let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-5.5".to_string());
     let response = client
         .post("https://api.openai.com/v1/responses")
         .bearer_auth(api_key)
         .json(&json!({
-            "model": "gpt-5.5",
+            "model": model,
             "input": prompt,
         }))
         .send()
@@ -258,6 +264,249 @@ fn is_clause_approved(clause: &Value) -> bool {
         .and_then(|meta| meta.get("review_status"))
         .and_then(Value::as_str)
         == Some("approved")
+}
+
+fn clarification_answer(
+    question: &str,
+    history: &[ChatTurn],
+    playbook: &Value,
+) -> Option<QuestionAnswer> {
+    let clauses = playbook.as_array()?;
+    if clauses.len() <= 1 {
+        return None;
+    }
+
+    let scope_text = scope_text(question, history);
+    let scored_clauses = clauses
+        .iter()
+        .filter(|clause| clause_scope_score(clause, &scope_text) > 0)
+        .collect::<Vec<_>>();
+    let candidate_clauses = if scored_clauses.is_empty() {
+        clauses.iter().collect::<Vec<_>>()
+    } else {
+        scored_clauses
+    };
+
+    let needs = [
+        missing_scope(
+            "which playbook",
+            "playbook",
+            &candidate_clauses,
+            &scope_text,
+            &["playbook_id", "playbook_name"],
+        ),
+        missing_scope(
+            "which opposite party",
+            "opposite party",
+            &candidate_clauses,
+            &scope_text,
+            &["party_name"],
+        ),
+        missing_scope(
+            "which legal area",
+            "legal area",
+            &candidate_clauses,
+            &scope_text,
+            &["law_type", "clause_type"],
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+
+    if needs.is_empty() {
+        return None;
+    }
+
+    let answer = format!(
+        "I need one bit more context before I can answer from the approved playbook. Please clarify {}.",
+        needs
+            .iter()
+            .map(|need| need.prompt.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let next_action = format!(
+        "Reply with {} so I can use the right approved clause.",
+        needs
+            .iter()
+            .map(|need| need.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+
+    Some(QuestionAnswer {
+        answer,
+        clause_ref: "Clarification required".to_string(),
+        position_used: "clarification".to_string(),
+        escalation_required: false,
+        next_action,
+    })
+}
+
+struct MissingScope {
+    label: String,
+    prompt: String,
+}
+
+fn missing_scope(
+    question_label: &str,
+    answer_label: &str,
+    clauses: &[&Value],
+    scope_text: &str,
+    fields: &[&str],
+) -> Option<MissingScope> {
+    let options = scope_options(clauses, fields);
+    if options.len() <= 1
+        || options
+            .iter()
+            .any(|option| scope_mentions_option(scope_text, option))
+    {
+        return None;
+    }
+
+    let preview = options
+        .iter()
+        .take(4)
+        .map(|option| display_scope_option(option))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if options.len() > 4 { ", ..." } else { "" };
+
+    Some(MissingScope {
+        label: answer_label.to_string(),
+        prompt: format!("{question_label} ({preview}{suffix})"),
+    })
+}
+
+fn scope_options(clauses: &[&Value], fields: &[&str]) -> Vec<String> {
+    clauses
+        .iter()
+        .filter_map(|clause| {
+            fields.iter().find_map(|field| {
+                clause
+                    .get(*field)
+                    .and_then(Value::as_str)
+                    .map(normalize_scope_value)
+            })
+        })
+        .filter(|value| !value.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn scope_text(question: &str, history: &[ChatTurn]) -> String {
+    normalize_scope_value(
+        &history
+            .iter()
+            .rev()
+            .take(10)
+            .rev()
+            .map(|turn| turn.content.as_str())
+            .chain(std::iter::once(question))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn clause_scope_score(clause: &Value, scope_text: &str) -> usize {
+    let direct_fields = [
+        "clause_id",
+        "original_clause_id",
+        "name",
+        "clause_type",
+        "law_type",
+        "playbook_id",
+        "playbook_name",
+        "party_name",
+    ];
+    let direct_score = direct_fields
+        .iter()
+        .filter_map(|field| clause.get(*field).and_then(Value::as_str))
+        .map(normalize_scope_value)
+        .filter(|value| !value.is_empty() && scope_mentions_option(scope_text, value))
+        .count();
+
+    let keyword_score = clause
+        .get("keywords")
+        .and_then(Value::as_array)
+        .map(|keywords| {
+            keywords
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|keyword| keyword_matches_scope(keyword, scope_text))
+                .count()
+        })
+        .unwrap_or(0);
+
+    direct_score + keyword_score
+}
+
+fn keyword_matches_scope(keyword: &str, scope_text: &str) -> bool {
+    let normalized = normalize_scope_value(keyword);
+    if normalized.is_empty() {
+        return false;
+    }
+    if scope_text.contains(&normalized) {
+        return true;
+    }
+    normalized
+        .split_whitespace()
+        .any(|word| word.len() >= 5 && scope_text.contains(word))
+}
+
+fn scope_mentions_option(scope_text: &str, option: &str) -> bool {
+    scope_text.contains(option)
+        || option
+            .split_whitespace()
+            .any(|word| is_specific_scope_word(word) && scope_text.contains(word))
+}
+
+fn is_specific_scope_word(word: &str) -> bool {
+    word.len() >= 4
+        && !matches!(
+            word,
+            "agreement"
+                | "area"
+                | "clause"
+                | "contract"
+                | "legal"
+                | "playbook"
+                | "position"
+                | "terms"
+        )
+}
+
+fn normalize_scope_value(value: &str) -> String {
+    value
+        .to_ascii_lowercase()
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn display_scope_option(option: &str) -> String {
+    option
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn enforce_escalation_override(answer: &mut QuestionAnswer, playbook: &Value, question: &str) {
@@ -397,6 +646,74 @@ mod tests {
 
         assert_eq!(approved.len(), 1);
         assert_eq!(approved[0]["clause_id"], Value::String("C01".to_string()));
+    }
+
+    #[test]
+    fn clarification_answer_asks_when_scope_is_ambiguous() {
+        let playbook = json!([
+            {
+                "clause_id": "globex:NDA-01",
+                "name": "Liability",
+                "clause_type": "Liability",
+                "law_type": "General Commercial",
+                "playbook_id": "globex",
+                "playbook_name": "Globex NDA",
+                "party_name": "Globex GmbH",
+                "keywords": ["liability cap"],
+                "meta": { "review_status": "approved" }
+            },
+            {
+                "clause_id": "initech:SLA-01",
+                "name": "Service Levels",
+                "clause_type": "Service Levels",
+                "law_type": "Digital Industries / Automation",
+                "playbook_id": "initech",
+                "playbook_name": "Initech SaaS",
+                "party_name": "Initech Ltd",
+                "keywords": ["uptime"],
+                "meta": { "review_status": "approved" }
+            }
+        ]);
+
+        let answer = clarification_answer("What are our terms?", &[], &playbook).unwrap();
+
+        assert_eq!(answer.clause_ref, "Clarification required");
+        assert_eq!(answer.position_used, "clarification");
+        assert!(answer.answer.contains("which playbook"));
+        assert!(answer.answer.contains("which opposite party"));
+        assert!(answer.answer.contains("which legal area"));
+    }
+
+    #[test]
+    fn clarification_answer_allows_clear_clause_keyword() {
+        let playbook = json!([
+            {
+                "clause_id": "globex:NDA-01",
+                "name": "Liability",
+                "clause_type": "Liability",
+                "law_type": "General Commercial",
+                "playbook_id": "globex",
+                "playbook_name": "Globex NDA",
+                "party_name": "Globex GmbH",
+                "keywords": ["liability cap"],
+                "meta": { "review_status": "approved" }
+            },
+            {
+                "clause_id": "initech:SLA-01",
+                "name": "Service Levels",
+                "clause_type": "Service Levels",
+                "law_type": "Digital Industries / Automation",
+                "playbook_id": "initech",
+                "playbook_name": "Initech SaaS",
+                "party_name": "Initech Ltd",
+                "keywords": ["uptime"],
+                "meta": { "review_status": "approved" }
+            }
+        ]);
+
+        let answer = clarification_answer("What is the liability cap?", &[], &playbook);
+
+        assert!(answer.is_none());
     }
 
     #[test]

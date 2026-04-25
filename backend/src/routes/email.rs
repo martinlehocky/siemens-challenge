@@ -272,7 +272,7 @@ async fn extract_email_outcome_with_openai(
         .post("https://api.openai.com/v1/responses")
         .bearer_auth(api_key)
         .json(&json!({
-            "model": "gpt-5.5",
+            "model": "gpt-4o-mini",
             "input": prompt,
         }))
         .send()

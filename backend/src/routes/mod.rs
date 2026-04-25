@@ -1,7 +1,7 @@
 pub mod playbook;
 pub mod question;
 
-pub use playbook::{patch_playbook, post_playbook};
+pub use playbook::{get_playbook, patch_playbook, post_playbook};
 pub use question::get_question;
 use utoipa::OpenApi;
 

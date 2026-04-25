@@ -24,7 +24,7 @@ async fn main() {
     let app = Router::new()
         .route(
             "/playbook",
-            axum::routing::post(post_playbook).patch(patch_playbook),
+            get(routes::get_playbook).post(post_playbook).patch(patch_playbook),
         )
         .route("/question", get(routes::get_question))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));

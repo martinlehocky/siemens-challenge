@@ -38,6 +38,18 @@ const server = https.createServer(
   },
 );
 
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Port ${port} is already in use. Stop the other add-in server or set PORT.`);
+    process.exit(1);
+  }
+  if (error.code === "EPERM" || error.code === "EACCES") {
+    console.error(`Cannot bind https://127.0.0.1:${port}. Run from a normal Terminal or set PORT.`);
+    process.exit(1);
+  }
+  throw error;
+});
+
 server.listen(port, "127.0.0.1", () => {
   console.log(`Livebook add-in dev server: https://localhost:${port}/taskpane.html?office=mock`);
   console.log(`Proxying /api to ${backendUrl.origin}`);

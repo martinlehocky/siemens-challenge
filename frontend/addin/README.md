@@ -19,6 +19,12 @@ Run the Rust backend from `../../backend` on port `3020` before calling the real
 For now this add-in does not require backend changes: Ask uses the existing `GET /question`
 endpoint, while Verify and Evolve use local demo data/state.
 
+To sync the manifest and run backend plus add-in server together:
+
+```bash
+npm run live
+```
+
 ## Word Sideloading
 
 ```bash

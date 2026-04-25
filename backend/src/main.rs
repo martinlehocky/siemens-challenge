@@ -3,8 +3,10 @@ mod routes;
 use std::net::SocketAddr;
 
 use axum::{Router, routing::get};
-use routes::{patch_playbook, post_playbook};
+use routes::{ApiDoc, patch_playbook, post_playbook};
 use tracing::info;
+use utoipa::OpenApi;
+use utoipa_swagger_ui::SwaggerUi;
 
 #[tokio::main]
 async fn main() {
@@ -26,7 +28,8 @@ async fn main() {
             "/playbook",
             axum::routing::post(post_playbook).patch(patch_playbook),
         )
-        .route("/question", get(routes::get_question));
+        .route("/question", get(routes::get_question))
+        .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
     info!("listening on {addr}");

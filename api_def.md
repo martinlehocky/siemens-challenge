@@ -22,3 +22,14 @@ curl -i -X PATCH "http://localhost:3000/playbook" \
 curl -i -G "http://localhost:3000/question" \
   --data-urlencode "q=What does the playbook say about incident escalation?"
 ```
+
+## Docs
+- GET /swagger-ui/ => Swagger UI
+```bash
+curl -i -X GET "http://localhost:3000/swagger-ui/"
+```
+
+- GET /api-doc/openapi.json => OpenAPI JSON
+```bash
+curl -i -X GET "http://localhost:3000/api-doc/openapi.json"
+```

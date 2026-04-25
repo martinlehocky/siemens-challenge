@@ -9,6 +9,20 @@ pub struct QuestionParams {
     pub q: String,
 }
 
+#[utoipa::path(
+    get,
+    path = "/question",
+    params(
+        ("q" = String, Query, description = "User question to be answered using the playbook")
+    ),
+    responses(
+        (status = 200, description = "Answer generated from the playbook context.", body = String),
+        (status = 400, description = "Missing or empty query parameter."),
+        (status = 500, description = "Server-side processing failure."),
+        (status = 502, description = "OpenAI upstream call failed.")
+    ),
+    tag = "Question"
+)]
 #[instrument(skip(params), fields(question_len = params.q.len()))]
 pub async fn get_question(
     Query(params): Query<QuestionParams>,
@@ -27,12 +41,12 @@ pub async fn get_question(
         )
     })?;
 
-    let playbook = fs::read_to_string("playbook/playbook.txt")
+    let playbook = fs::read_to_string("playbook/playbook.json")
         .await
         .map_err(|err| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to read playbook/playbook.txt: {err}"),
+                format!("failed to read playbook/playbook.json: {err}"),
             )
         })?;
 

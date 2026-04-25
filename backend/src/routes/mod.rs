@@ -1,5 +1,20 @@
-mod playbook;
-mod question;
+pub mod playbook;
+pub mod question;
 
 pub use playbook::{patch_playbook, post_playbook};
 pub use question::get_question;
+use utoipa::OpenApi;
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        crate::routes::playbook::post_playbook,
+        crate::routes::playbook::patch_playbook,
+        crate::routes::question::get_question
+    ),
+    tags(
+        (name = "Playbook", description = "Playbook ingestion and update endpoints"),
+        (name = "Question", description = "Question answering endpoint")
+    )
+)]
+pub struct ApiDoc;

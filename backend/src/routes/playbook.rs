@@ -1,7 +1,7 @@
-use axum::{extract::Multipart, http::StatusCode};
+use axum::{Json, extract::Multipart, http::StatusCode};
 use chrono::Utc;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
 
@@ -96,59 +96,67 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
         )
     })?;
 
-    let output = Command::new("pdftotext")
-        .arg(&pdf_path)
-        .arg(&raw_txt_path)
-        .output()
-        .await
-        .map_err(|err| {
+    let process_result: Result<Value, (StatusCode, String)> = async {
+        let output = Command::new("pdftotext")
+            .arg(&pdf_path)
+            .arg(&raw_txt_path)
+            .output()
+            .await
+            .map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to execute pdftotext: {err}"),
+                )
+            })?;
+
+        if !output.status.success() {
+            warn!(
+                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                "pdftotext command failed"
+            );
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "pdftotext failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            ));
+        }
+
+        let extracted = fs::read_to_string(&raw_txt_path).await.map_err(|err| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to execute pdftotext: {err}"),
+                format!("failed to read extracted text: {err}"),
             )
         })?;
 
-    if !output.status.success() {
-        warn!(
-            stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-            "pdftotext command failed"
-        );
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!(
-                "pdftotext failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
+        let cleaned = clean_extracted_text(&extracted);
+        let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
+        let previous_playbook = read_playbook_or_null().await?;
+        let playbook_json_serialized =
+            serde_json::to_string_pretty(&playbook_json).map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to serialize playbook JSON: {err}"),
+                )
+            })?;
+        fs::write(playbook_json_path, playbook_json_serialized)
+            .await
+            .map_err(|err| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("failed to write playbook JSON file: {err}"),
+                )
+            })?;
+        write_playbook_change_history(&previous_playbook, &playbook_json, "post").await?;
+        Ok(playbook_json)
     }
-
-    let extracted = fs::read_to_string(&raw_txt_path).await.map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to read extracted text: {err}"),
-        )
-    })?;
-
-    let cleaned = clean_extracted_text(&extracted);
-    let playbook_json = build_playbook_json_with_openai(&cleaned).await?;
-    let playbook_json_serialized = serde_json::to_string_pretty(&playbook_json).map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to serialize playbook JSON: {err}"),
-        )
-    })?;
-    fs::write(playbook_json_path, playbook_json_serialized)
-        .await
-        .map_err(|err| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to write playbook JSON file: {err}"),
-            )
-        })?;
-    write_hashed_playbook(&playbook_json).await?;
+    .await;
 
     let _ = fs::remove_file(&pdf_path).await;
     let _ = fs::remove_file(&raw_txt_path).await;
+
+    let playbook_json = process_result?;
     info!(
         output_path = %playbook_json_path,
         content_hash = hash_json_fnv1a(&playbook_json),
@@ -247,26 +255,29 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
         ));
     }
 
-    if incoming_arr.iter().any(|entry| !entry.is_object()) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "patch array entries must be JSON objects".to_string(),
-        ));
+    let mut clause_index_by_id = build_clause_index_by_id(&current_arr)?;
+    validate_upsert_array_structure(&current_arr, &incoming_arr, &clause_index_by_id)?;
+
+    let previous = Value::Array(current_arr.clone());
+    let current_hash = hash_json_fnv1a(&previous);
+    let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
+    let mut changed_sections = Vec::new();
+
+    for incoming_entry in incoming_arr {
+        let clause_id = clause_id_from_entry(&incoming_entry)?.to_string();
+        if let Some(&idx) = clause_index_by_id.get(&clause_id) {
+            current_arr[idx] = incoming_entry;
+            changed_sections.push(format!("[{idx}]"));
+            continue;
+        }
+
+        current_arr.push(incoming_entry);
+        let idx = current_arr.len() - 1;
+        clause_index_by_id.insert(clause_id, idx);
+        changed_sections.push(format!("[{idx}]"));
     }
 
-    validate_append_array_structure(&current_arr, &incoming_arr)?;
-
-    let current_hash = hash_json_fnv1a(&Value::Array(current_arr.clone()));
-    let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
-    let start_idx = current_arr.len();
-    current_arr.extend(incoming_arr);
     let current = Value::Array(current_arr);
-    let changed_sections: Vec<String> = (start_idx..match &current {
-        Value::Array(arr) => arr.len(),
-        _ => start_idx,
-    })
-        .map(|idx| format!("[{idx}]"))
-        .collect();
 
     let merged_hash = hash_json_fnv1a(&current);
     let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
@@ -284,8 +295,7 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
                 format!("failed to write playbook JSON file: {err}"),
             )
         })?;
-    write_hashed_playbook(&current).await?;
-    append_patch_log(current_hash, incoming_hash, merged_hash, &changed_sections).await?;
+    write_playbook_change_history(&previous, &current, "patch").await?;
 
     info!(
         current_hash,
@@ -298,62 +308,263 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
     Ok(StatusCode::CREATED)
 }
 
-async fn append_patch_log(
-    current_hash: u64,
-    incoming_hash: u64,
-    merged_hash: u64,
-    changed_sections: &[String],
+#[utoipa::path(
+    get,
+    path = "/playbook/history",
+    responses(
+        (status = 200, description = "Full .playbook history contents including CURRENT and history.log.", body = Value),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook_history() -> Result<Json<Value>, (StatusCode, String)> {
+    let mut directory = fs::read_dir(".playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read .playbook directory: {err}"),
+        )
+    })?;
+
+    let mut files = serde_json::Map::new();
+
+    while let Some(entry) = directory.next_entry().await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to iterate .playbook directory: {err}"),
+        )
+    })? {
+        let file_type = entry.file_type().await.map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to inspect .playbook entry type: {err}"),
+            )
+        })?;
+        if !file_type.is_file() {
+            continue;
+        }
+
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        let content = fs::read_to_string(entry.path()).await.map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read .playbook/{file_name}: {err}"),
+            )
+        })?;
+
+        let value = if file_name.ends_with(".json") {
+            serde_json::from_str::<Value>(&content).unwrap_or_else(|_| Value::String(content))
+        } else {
+            Value::String(content)
+        };
+        files.insert(file_name, value);
+    }
+
+    Ok(Json(json!({
+        "path": ".playbook",
+        "files": files
+    })))
+}
+
+async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {
+    match fs::read_to_string("playbook/playbook.json").await {
+        Ok(content) => serde_json::from_str(&content).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("existing playbook JSON is invalid: {err}"),
+            )
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to read playbook JSON file: {err}"),
+        )),
+    }
+}
+
+async fn write_playbook_change_history(
+    previous: &Value,
+    current: &Value,
+    operation: &str,
 ) -> Result<(), (StatusCode, String)> {
-    let mut log_file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("playbook/log.txt")
+    let previous_hash = hash_json_fnv1a(previous);
+    let current_hash = hash_json_fnv1a(current);
+    if previous_hash == current_hash {
+        return Ok(());
+    }
+
+    fs::create_dir_all(".playbook").await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to create .playbook directory: {err}"),
+        )
+    })?;
+
+    let previous_path = format!(".playbook/{previous_hash:016x}.json");
+    let current_path = format!(".playbook/{current_hash:016x}.json");
+    let previous_hashed_path = format!(".playbook/{previous_hash:016x}.hashed.json");
+    let current_hashed_path = format!(".playbook/{current_hash:016x}.hashed.json");
+
+    let previous_serialized = serde_json::to_string_pretty(previous).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize previous playbook history snapshot: {err}"),
+        )
+    })?;
+    let current_serialized = serde_json::to_string_pretty(current).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize current playbook history snapshot: {err}"),
+        )
+    })?;
+    let previous_hashed_serialized = serde_json::to_string_pretty(&hash_json_values(previous))
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to serialize previous hashed playbook history snapshot: {err}"),
+            )
+        })?;
+    let current_hashed_serialized = serde_json::to_string_pretty(&hash_json_values(current))
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to serialize current hashed playbook history snapshot: {err}"),
+            )
+        })?;
+
+    fs::write(&previous_path, previous_serialized)
         .await
         .map_err(|err| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to open playbook/log.txt: {err}"),
+                format!("failed to write old playbook history snapshot: {err}"),
+            )
+        })?;
+
+    fs::write(&current_path, current_serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write new playbook history snapshot: {err}"),
+            )
+        })?;
+    fs::write(&previous_hashed_path, previous_hashed_serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write old hashed playbook history snapshot: {err}"),
+            )
+        })?;
+    fs::write(&current_hashed_path, current_hashed_serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write new hashed playbook history snapshot: {err}"),
+            )
+        })?;
+
+    fs::write(".playbook/CURRENT", format!("{current_hash:016x}\n"))
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to update .playbook/CURRENT: {err}"),
+            )
+        })?;
+
+    let mut history_log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(".playbook/history.log")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to open .playbook/history.log: {err}"),
             )
         })?;
 
     let timestamp = Utc::now().to_rfc3339();
-    let changed = if changed_sections.is_empty() {
-        "<none>".to_string()
-    } else {
-        changed_sections.join(",")
-    };
-
-    let line = format!(
-        "[{timestamp}] PATCH /playbook current_hash={current_hash:016x} incoming_hash={incoming_hash:016x} merged_hash={merged_hash:016x} changed_sections={changed}\n"
-    );
-
-    log_file.write_all(line.as_bytes()).await.map_err(|err| {
+    let line =
+        format!("[{timestamp}] op={operation} from={previous_hash:016x} to={current_hash:016x}\n");
+    history_log.write_all(line.as_bytes()).await.map_err(|err| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to write playbook/log.txt: {err}"),
+            format!("failed to write .playbook/history.log: {err}"),
         )
     })
 }
 
-fn validate_append_array_structure(
-    current_arr: &[Value],
-    incoming_arr: &[Value],
-) -> Result<(), (StatusCode, String)> {
-    if current_arr.is_empty() {
-        return Ok(());
-    }
+fn clause_id_from_entry(entry: &Value) -> Result<&str, (StatusCode, String)> {
+    entry
+        .as_object()
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "patch array entries must be JSON objects".to_string(),
+        ))?
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "patch array entries must include string field `clause_id`".to_string(),
+        ))
+}
 
-    let template = &current_arr[0];
-    for (idx, entry) in incoming_arr.iter().enumerate() {
-        if !json_structure_matches(template, entry) {
+fn build_clause_index_by_id(
+    current_arr: &[Value],
+) -> Result<HashMap<String, usize>, (StatusCode, String)> {
+    let mut clause_index_by_id = HashMap::new();
+    for (idx, entry) in current_arr.iter().enumerate() {
+        let clause_id = clause_id_from_entry(entry)?;
+        if clause_index_by_id
+            .insert(clause_id.to_string(), idx)
+            .is_some()
+        {
             return Err((
                 StatusCode::BAD_REQUEST,
-                format!(
-                    "patch array entry at index {idx} does not match existing playbook entry structure"
-                ),
+                format!("existing playbook has duplicate clause_id `{clause_id}`"),
             ));
         }
     }
+    Ok(clause_index_by_id)
+}
+
+fn validate_upsert_array_structure(
+    current_arr: &[Value],
+    incoming_arr: &[Value],
+    clause_index_by_id: &HashMap<String, usize>,
+) -> Result<(), (StatusCode, String)> {
+    let mut seen_incoming_ids = HashSet::new();
+    let template = current_arr.first();
+
+    for (idx, entry) in incoming_arr.iter().enumerate() {
+        let clause_id = clause_id_from_entry(entry)?;
+        if !seen_incoming_ids.insert(clause_id.to_string()) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("duplicate clause_id `{clause_id}` in patch payload"),
+            ));
+        }
+
+        let reference = clause_index_by_id
+            .get(clause_id)
+            .and_then(|existing_idx| current_arr.get(*existing_idx))
+            .or(template);
+        if let Some(reference) = reference {
+            if !json_structure_matches(reference, entry) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "patch array entry at index {idx} does not match existing playbook entry structure"
+                    ),
+                ));
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -436,24 +647,6 @@ fn hash_json_values_for_key(value: &Value, current_key: Option<&str>) -> Value {
             Value::String(format!("{:016x}", fnv1a_64(&bytes)))
         }
     }
-}
-
-async fn write_hashed_playbook(playbook_json: &Value) -> Result<(), (StatusCode, String)> {
-    let hashed = hash_json_values(playbook_json);
-    let serialized = serde_json::to_string_pretty(&hashed).map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to serialize hashed playbook: {err}"),
-        )
-    })?;
-    fs::write("playbook/.playbook", serialized)
-        .await
-        .map_err(|err| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to write hashed playbook file: {err}"),
-            )
-        })
 }
 
 async fn build_playbook_json_with_openai(

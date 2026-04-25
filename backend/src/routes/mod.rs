@@ -1,7 +1,7 @@
 pub mod playbook;
 pub mod question;
 
-pub use playbook::{patch_playbook, post_playbook};
+pub use playbook::{get_playbook_history, patch_playbook, post_playbook};
 pub use question::get_question;
 use utoipa::OpenApi;
 
@@ -10,6 +10,7 @@ use utoipa::OpenApi;
     paths(
         crate::routes::playbook::post_playbook,
         crate::routes::playbook::patch_playbook,
+        crate::routes::playbook::get_playbook_history,
         crate::routes::question::get_question
     ),
     tags(

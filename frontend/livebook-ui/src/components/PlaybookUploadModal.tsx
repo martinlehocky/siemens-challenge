@@ -29,11 +29,17 @@ export default function PlaybookUploadModal({
     const formData = new FormData();
     formData.append("file", file);
 
+    console.log("[FRONTEND] Uploading file:", file.name, file.type, file.size);
+
     try {
       const response = await fetch("/api/playbook", {
         method: "POST",
         body: formData,
       });
+
+      const responseText = await response.text();
+      console.log("[FRONTEND] Response status:", response.status, response.statusText);
+      console.log("[FRONTEND] Response body:", responseText.substring(0, 2000));
 
       if (response.status === 201) {
         setUploadState("success");
@@ -41,8 +47,7 @@ export default function PlaybookUploadModal({
           onUploadComplete();
         }, 1200);
       } else {
-        const text = await response.text();
-        setErrorMessage(text || `Upload failed (${response.status})`);
+        setErrorMessage(responseText || `Upload failed (${response.status})`);
         setUploadState("error");
       }
     } catch (err) {

@@ -1,12 +1,29 @@
-use axum::{extract::Query, http::StatusCode};
-use serde::Deserialize;
+use axum::{Json, extract::Query, http::StatusCode};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::fs;
 use tracing::{info, instrument, warn};
+use utoipa::ToSchema;
 
 #[derive(Deserialize)]
 pub struct QuestionParams {
     pub q: String,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Applicability {
+    Yes,
+    No,
+    Maybe,
+    NA,
+}
+
+#[derive(Deserialize, Serialize, ToSchema)]
+pub struct QuestionAssessment {
+    pub applicable: Applicability,
+    pub reference: String,
+    pub description: String,
 }
 
 #[utoipa::path(
@@ -16,7 +33,7 @@ pub struct QuestionParams {
         ("q" = String, Query, description = "User question to be answered using the playbook")
     ),
     responses(
-        (status = 200, description = "Answer generated from the playbook context.", body = String),
+        (status = 200, description = "Structured assessment generated from the playbook context.", body = QuestionAssessment),
         (status = 400, description = "Missing or empty query parameter."),
         (status = 500, description = "Server-side processing failure."),
         (status = 502, description = "OpenAI upstream call failed.")
@@ -26,7 +43,7 @@ pub struct QuestionParams {
 #[instrument(skip(params), fields(question_len = params.q.len()))]
 pub async fn get_question(
     Query(params): Query<QuestionParams>,
-) -> Result<(StatusCode, String), (StatusCode, String)> {
+) -> Result<(StatusCode, Json<QuestionAssessment>), (StatusCode, String)> {
     if params.q.trim().is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -51,7 +68,17 @@ pub async fn get_question(
         })?;
 
     let prompt = format!(
-        "You are answering based on the following playbook.\n\nPLAYBOOK:\n{playbook}\n\nQUESTION:\n{}\n\nAnswer concisely and only using information grounded in the playbook.",
+        "You are answering based on the following playbook.\n\n\
+         Return only a single JSON object with this exact shape:\n\
+         {{\"applicable\":\"yes|no|maybe|N/A\",\"reference\":\"verbatim excerpt or section from playbook\",\"description\":\"concise explanation\"}}\n\
+         Rules:\n\
+         - `applicable` must be one of: yes, no, maybe, N/A.\n\
+         - `reference` must contain the relevant part of the playbook that justifies your decision.\n\
+         - `description` must explain why, grounded strictly in the playbook.\n\
+         - If the playbook does not contain enough information, set `applicable` to `N/A` and explain uncertainty.\n\
+         - Do not output markdown fences or any text outside the JSON object.\n\n\
+         PLAYBOOK:\n{playbook}\n\n\
+         QUESTION:\n{}",
         params.q
     );
 
@@ -92,11 +119,33 @@ pub async fn get_question(
         )
     })?;
 
-    let answer = value
+    let answer = extract_output_text(&value).unwrap_or_default();
+
+    if answer.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "OpenAI response did not contain text output".to_string(),
+        ));
+    }
+
+    let cleaned_answer = strip_code_fences(answer.trim());
+    let assessment: QuestionAssessment = serde_json::from_str(cleaned_answer).map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("OpenAI output was not valid assessment JSON: {err}"),
+        )
+    })?;
+
+    info!("question answered");
+    Ok((StatusCode::OK, Json(assessment)))
+}
+
+fn extract_output_text(value: &serde_json::Value) -> Option<String> {
+    value
         .get("output_text")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
-        .unwrap_or_else(|| {
+        .or_else(|| {
             value
                 .get("output")
                 .and_then(|o| o.as_array())
@@ -116,16 +165,18 @@ pub async fn get_question(
                             })
                     })
                 })
-                .unwrap_or_default()
-        });
+        })
+}
 
-    if answer.trim().is_empty() {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            "OpenAI response did not contain text output".to_string(),
-        ));
+fn strip_code_fences(raw: &str) -> &str {
+    if let Some(stripped) = raw
+        .strip_prefix("```json")
+        .and_then(|s| s.strip_suffix("```"))
+    {
+        return stripped.trim();
     }
-
-    info!("question answered");
-    Ok((StatusCode::OK, answer))
+    if let Some(stripped) = raw.strip_prefix("```").and_then(|s| s.strip_suffix("```")) {
+        return stripped.trim();
+    }
+    raw
 }

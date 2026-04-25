@@ -9,7 +9,7 @@ curl -i -X POST "http://localhost:3000/playbook" \
 
 ## PATCH
 
-- PATCH /playbook => JSON Array (append-only) -> 201 CREATED
+- PATCH /playbook => JSON Array (upsert by `clause_id`) -> 201 CREATED
 ```bash
 curl -i -X PATCH "http://localhost:3000/playbook" \
   -H "Content-Type: application/json" \
@@ -42,26 +42,21 @@ curl -i -X PATCH "http://localhost:3000/playbook" \
 Rules:
 - Request body must be a JSON array.
 - Every array entry must be a JSON object.
+- Every array entry must include string field `clause_id`.
 - Entry structure must match existing playbook entry structure.
+- Existing `clause_id` values are updated in place; new `clause_id` values are appended.
 - Any other JSON format returns `400 Bad Request`.
-
-### PATCH Logging Verification
-Every successful `PATCH /playbook` appends one line to `playbook/log.txt`.
-
-```bash
-tail -n 5 ./playbook/log.txt
-```
-
-Example log line:
-```text
-[2026-04-25T17:02:14.123456+00:00] PATCH /playbook current_hash=6d5f1e2b3c4d5e6f incoming_hash=9244f4a10d1c2b3a merged_hash=12ab34cd56ef7890 changed_sections=meta,positions
-```
 
 ## GET
 - GET /question => String -> 200 OK (String)
 ```bash
 curl -i -G "http://localhost:3000/question" \
   --data-urlencode "q=What does the playbook say about incident escalation?"
+```
+
+- GET /playbook/history => JSON -> 200 OK
+```bash
+curl -i -X GET "http://localhost:3000/playbook/history"
 ```
 
 ## Docs

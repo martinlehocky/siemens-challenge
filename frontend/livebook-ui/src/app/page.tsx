@@ -34,7 +34,12 @@ function AppShell({ uploadChecked, uploadComplete, onUploadComplete }: AppShellP
       case "playbook":
         return <PlaybookRules readOnly={userRole === "business"} />;
       case "versionHistory":
-        return <PlaybookHistory canRestore={userRole === "lawyer"} />;
+        return (
+          <PlaybookHistory
+            canRestore={userRole === "lawyer"}
+            audience={userRole === "lawyer" ? "lawyer" : "business"}
+          />
+        );
       case "review":
         return userRole === "lawyer" ? <ReviewPage /> : <ChatbotDashboard />;
       default:
@@ -44,8 +49,11 @@ function AppShell({ uploadChecked, uploadComplete, onUploadComplete }: AppShellP
 
   return (
     <>
-      {userRole === "lawyer" && uploadChecked && !uploadComplete && (
-        <PlaybookUploadModal onUploadComplete={onUploadComplete} />
+      {uploadChecked && !uploadComplete && (
+        <PlaybookUploadModal
+          uploaderRole={userRole}
+          onUploadComplete={onUploadComplete}
+        />
       )}
       <div className="flex h-screen">
         <Sidebar />

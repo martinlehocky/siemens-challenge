@@ -36,9 +36,78 @@ struct UploadedPlaybookFile {
     kind: PlaybookFileKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploaderRole {
+    Business,
+    Lawyer,
+}
+
+impl UploaderRole {
+    fn from_field(value: Option<&str>) -> Self {
+        match value
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "lawyer" | "legal" | "legal_counsel" | "legal-counsel" => Self::Lawyer,
+            _ => Self::Business,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Business => "business",
+            Self::Lawyer => "lawyer",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct UploaderContext {
+    role: UploaderRole,
+    name: String,
+    email: Option<String>,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct ClauseApprovalRequest {
     pub approved_by: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PlaybookUploadResponse {
+    pub playbook_id: String,
+    pub playbook_name: String,
+    pub clause_count: usize,
+    pub review_status: String,
+    pub version_ids: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct VersionCompareRequest {
+    pub from_version_id: String,
+    pub to_version_id: String,
+    pub audience: Option<String>,
+    pub question: Option<String>,
+}
+
+#[derive(Serialize, Clone, ToSchema)]
+pub struct VersionFieldDiff {
+    pub field: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Serialize, Clone, ToSchema)]
+pub struct VersionCompareResponse {
+    pub from_version_id: String,
+    pub to_version_id: String,
+    pub audience: String,
+    pub clause_id: String,
+    pub clause_name: String,
+    pub explanation: String,
+    pub changed_fields: Vec<VersionFieldDiff>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -78,13 +147,18 @@ pub struct ClauseHistoryResponse {
     tag = "Playbook"
 )]
 #[instrument(skip(multipart))]
-pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (StatusCode, String)> {
+pub async fn post_playbook(
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<PlaybookUploadResponse>), (StatusCode, String)> {
     let mut uploaded_files: Vec<UploadedPlaybookFile> = Vec::new();
     let mut saw_file_field = false;
     let mut playbook_name: Option<String> = None;
     let mut playbook_type: Option<String> = None;
     let mut party_name: Option<String> = None;
     let mut law_type: Option<String> = None;
+    let mut uploaded_by_role: Option<String> = None;
+    let mut uploaded_by_name: Option<String> = None;
+    let mut uploaded_by_email: Option<String> = None;
 
     while let Some(field) = multipart.next_field().await.map_err(|err| {
         (
@@ -146,6 +220,24 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
                     law_type = Some(value);
                 }
             }
+            Some("uploaded_by_role") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    uploaded_by_role = Some(value);
+                }
+            }
+            Some("uploaded_by_name") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    uploaded_by_name = Some(value);
+                }
+            }
+            Some("uploaded_by_email") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    uploaded_by_email = Some(value);
+                }
+            }
             _ => {}
         }
     }
@@ -173,10 +265,27 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     let playbook_type = normalize_playbook_type(playbook_type.as_deref());
     let party_name = party_name.unwrap_or_else(|| default_party_name(&playbook_type));
     let law_type = normalize_law_type(law_type.as_deref(), &playbook_name);
+    let uploader_role = UploaderRole::from_field(uploaded_by_role.as_deref());
+    let uploader = UploaderContext {
+        role: uploader_role,
+        name: uploaded_by_name.unwrap_or_else(|| {
+            if uploader_role == UploaderRole::Lawyer {
+                "Legal Counsel".to_string()
+            } else {
+                "Business User".to_string()
+            }
+        }),
+        email: uploaded_by_email,
+    };
 
     info!(
         file_count = uploaded_files.len(),
-        playbook_name, playbook_type, party_name, law_type, "received playbook source files"
+        playbook_name,
+        playbook_type,
+        party_name,
+        law_type,
+        uploaded_by_role = uploader.role.as_str(),
+        "received playbook source files"
     );
 
     fs::create_dir_all("playbook").await.map_err(|err| {
@@ -190,7 +299,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     let playbook_id = format!("{}-{nonce}", slugify_identifier(&playbook_name));
     let playbook_json_path = "playbook/playbook.json";
 
-    let process_result: Result<Value, (StatusCode, String)> = async {
+    let process_result: Result<PlaybookUploadResponse, (StatusCode, String)> = async {
         let mut extracted_sections = Vec::new();
         for (idx, file) in uploaded_files.iter().enumerate() {
             let file_path = format!("playbook/playbook_{nonce}_{idx}.{}", file.kind.extension());
@@ -256,6 +365,7 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             &law_type,
             &ingest_created_at,
             &source_files,
+            &uploader,
             &mut existing_ids,
         );
         write_raw_source_segments(&extracted_playbook, &cleaned).await?;
@@ -265,6 +375,11 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             Value::Null => Vec::new(),
             _ => unreachable!("normalize_playbook_value produces an array for objects"),
         };
+        let clause_count = new_clauses.len();
+        let version_ids = new_clauses
+            .iter_mut()
+            .map(|clause| ensure_clause_version_id(clause))
+            .collect::<Vec<_>>();
         existing_clauses.append(&mut new_clauses);
         let current = Value::Array(existing_clauses);
 
@@ -283,19 +398,30 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
                 )
             })?;
         write_playbook_change_history(&previous_playbook, &current, "post").await?;
-        Ok(current)
+        Ok(PlaybookUploadResponse {
+            playbook_id: playbook_id.clone(),
+            playbook_name: playbook_name.clone(),
+            clause_count,
+            review_status: if uploader.role == UploaderRole::Lawyer {
+                "approved".to_string()
+            } else {
+                "pending".to_string()
+            },
+            version_ids,
+        })
     }
     .await;
 
-    let playbook_json = process_result?;
+    let response = process_result?;
     let _ = run_evolve_analysis().await;
     info!(
         output_path = %playbook_json_path,
-        content_hash = hash_json_fnv1a(&playbook_json),
+        playbook_id = response.playbook_id,
+        clause_count = response.clause_count,
         "playbook json extraction finished"
     );
 
-    Ok(StatusCode::CREATED)
+    Ok((StatusCode::CREATED, Json(response)))
 }
 
 fn detect_playbook_file_kind(
@@ -677,6 +803,7 @@ fn stamp_uploaded_playbook(
     law_type: &str,
     created_at: &str,
     source_files: &[String],
+    uploader: &UploaderContext,
     existing_ids: &mut HashSet<String>,
 ) {
     let Some(clauses) = playbook.as_array_mut() else {
@@ -702,7 +829,7 @@ fn stamp_uploaded_playbook(
         }
         existing_ids.insert(unique_id.clone());
 
-        object.insert("clause_id".to_string(), Value::String(unique_id));
+        object.insert("clause_id".to_string(), Value::String(unique_id.clone()));
         object
             .entry("original_clause_id".to_string())
             .or_insert_with(|| Value::String(original_clause_id));
@@ -743,15 +870,47 @@ fn stamp_uploaded_playbook(
             .entry("meta".to_string())
             .or_insert_with(|| Value::Object(Map::new()));
         if let Some(meta_object) = meta.as_object_mut() {
+            let review_status = if uploader.role == UploaderRole::Lawyer {
+                "approved"
+            } else {
+                "pending"
+            };
             meta_object
                 .entry("created_at".to_string())
                 .or_insert_with(|| Value::String(created_at.to_string()));
-            meta_object
-                .entry("created_by".to_string())
-                .or_insert_with(|| Value::String("Legal Counsel".to_string()));
+            meta_object.insert(
+                "created_by".to_string(),
+                Value::String(uploader.name.clone()),
+            );
+            meta_object.insert(
+                "created_by_role".to_string(),
+                Value::String(uploader.role.as_str().to_string()),
+            );
+            if let Some(email) = &uploader.email {
+                meta_object.insert("created_by_email".to_string(), Value::String(email.clone()));
+            }
             meta_object
                 .entry("created_from".to_string())
                 .or_insert_with(|| Value::String("playbook_ingest".to_string()));
+            meta_object
+                .entry("version".to_string())
+                .or_insert_with(|| Value::Number(1.into()));
+            meta_object.insert(
+                "review_status".to_string(),
+                Value::String(review_status.to_string()),
+            );
+            meta_object.insert(
+                "version_id".to_string(),
+                Value::String(generate_version_id(&unique_id, 1, "ingest")),
+            );
+            if uploader.role == UploaderRole::Lawyer {
+                meta_object.insert(
+                    "approved_by".to_string(),
+                    Value::String(uploader.name.clone()),
+                );
+            } else {
+                meta_object.remove("approved_by");
+            }
         }
     }
 }
@@ -1166,8 +1325,9 @@ pub async fn patch_playbook_clause(
 
     let mut clauses = read_playbook_array().await?;
     let idx = find_clause_index(&clauses, &clause_id)?;
+    append_clause_history_entry(&mut clauses[idx], "editor", "edit");
     deep_merge(&mut clauses[idx], &body);
-    increment_meta_version(&mut clauses[idx]);
+    increment_meta_version(&mut clauses[idx], "edit");
     set_meta_string(&mut clauses[idx], "review_status", "pending");
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
@@ -1201,9 +1361,9 @@ pub async fn approve_playbook_clause(
         .unwrap_or_else(|| "lawyer".to_string());
     let mut clauses = read_playbook_array().await?;
     let idx = find_clause_index(&clauses, &clause_id)?;
-    append_clause_history_entry(&mut clauses[idx], &approved_by, "edit");
     set_meta_string(&mut clauses[idx], "review_status", "approved");
     set_meta_string(&mut clauses[idx], "approved_by", &approved_by);
+    set_meta_string(&mut clauses[idx], "approved_at", &Utc::now().to_rfc3339());
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
     write_playbook_array(&clauses, "clause_approve").await?;
@@ -1246,6 +1406,64 @@ pub async fn get_clause_history(
 
 #[utoipa::path(
     post,
+    path = "/playbook/versions/compare/explain",
+    request_body = VersionCompareRequest,
+    responses(
+        (status = 200, description = "Plain-language explanation of two playbook versions.", body = VersionCompareResponse),
+        (status = 400, description = "Invalid version IDs."),
+        (status = 404, description = "Version ID not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body))]
+pub async fn explain_version_compare(
+    Json(body): Json<VersionCompareRequest>,
+) -> Result<Json<VersionCompareResponse>, (StatusCode, String)> {
+    compare_versions(
+        &body.from_version_id,
+        &body.to_version_id,
+        body.audience.as_deref().unwrap_or("business"),
+        body.question.as_deref(),
+    )
+    .await
+    .map(Json)
+}
+
+pub async fn compare_versions(
+    from_version_id: &str,
+    to_version_id: &str,
+    audience: &str,
+    question: Option<&str>,
+) -> Result<VersionCompareResponse, (StatusCode, String)> {
+    if from_version_id.trim().is_empty() || to_version_id.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "from_version_id and to_version_id are required".to_string(),
+        ));
+    }
+
+    let clauses = read_playbook_array().await?;
+    let from = find_version_snapshot(&clauses, from_version_id)
+        .ok_or((StatusCode::NOT_FOUND, "from version not found".to_string()))?;
+    let to = find_version_snapshot(&clauses, to_version_id)
+        .ok_or((StatusCode::NOT_FOUND, "to version not found".to_string()))?;
+
+    let changed_fields = collect_version_diffs(&from.snapshot, &to.snapshot);
+    let explanation = build_version_explanation(&from, &to, &changed_fields, audience, question);
+    Ok(VersionCompareResponse {
+        from_version_id: from.version_id,
+        to_version_id: to.version_id,
+        audience: normalize_compare_audience(audience).to_string(),
+        clause_id: to.clause_id,
+        clause_name: to.clause_name,
+        explanation,
+        changed_fields,
+    })
+}
+
+#[utoipa::path(
+    post,
     path = "/playbook/{clause_id}/restore/{version}",
     params(
         ("clause_id" = String, Path, description = "Clause ID"),
@@ -1264,7 +1482,7 @@ pub async fn restore_clause_version(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let mut clauses = read_playbook_array().await?;
     let idx = find_clause_index(&clauses, &clause_id)?;
-    let snapshot = clauses[idx]
+    let history_entry = clauses[idx]
         .get("history")
         .and_then(Value::as_array)
         .and_then(|history| {
@@ -1272,13 +1490,28 @@ pub async fn restore_clause_version(
                 .iter()
                 .find(|entry| entry.get("version").and_then(Value::as_u64) == Some(version))
         })
-        .and_then(|entry| entry.get("fields_snapshot"))
         .cloned()
         .ok_or((
             StatusCode::NOT_FOUND,
             "history version not found".to_string(),
         ))?;
+    let snapshot = history_entry.get("fields_snapshot").cloned().ok_or((
+        StatusCode::NOT_FOUND,
+        "history version snapshot not found".to_string(),
+    ))?;
+    let restored_from_version_id = history_entry
+        .get("version_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            snapshot
+                .get("meta")
+                .and_then(|meta| meta.get("version_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
 
+    let current_version = meta_version(&clauses[idx]);
     let existing_history = clauses[idx]
         .get("history")
         .and_then(Value::as_array)
@@ -1301,8 +1534,12 @@ pub async fn restore_clause_version(
         }
         clause.insert("history".to_string(), Value::Array(appended_history));
     }
-    increment_meta_version(&mut clauses[idx]);
+    set_meta_number(&mut clauses[idx], "version", current_version + 1);
     set_meta_string(&mut clauses[idx], "review_status", "approved");
+    if let Some(version_id) = restored_from_version_id {
+        set_meta_string(&mut clauses[idx], "restored_from_version_id", &version_id);
+    }
+    assign_fresh_version_id(&mut clauses[idx], "restore");
     normalize_clause(&mut clauses[idx]);
     let updated = clauses[idx].clone();
     write_playbook_array(&clauses, "clause_restore").await?;
@@ -1476,6 +1713,7 @@ fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Opt
         })
         .unwrap_or("Legal Counsel")
         .to_string();
+    let fallback_version_id = stable_version_id(clause);
     let Some(object) = clause.as_object_mut() else {
         return;
     };
@@ -1496,10 +1734,8 @@ fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Opt
     object
         .entry("party_name".to_string())
         .or_insert_with(|| Value::String(default_party_name("opposite_party")));
-    let normalized_law_type = normalize_law_type(
-        object.get("law_type").and_then(Value::as_str),
-        &law_type,
-    );
+    let normalized_law_type =
+        normalize_law_type(object.get("law_type").and_then(Value::as_str), &law_type);
     object.insert("law_type".to_string(), Value::String(normalized_law_type));
     object
         .entry("original_clause_id".to_string())
@@ -1522,6 +1758,9 @@ fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Opt
             .entry("version".to_string())
             .or_insert_with(|| Value::Number(1.into()));
         meta_object
+            .entry("version_id".to_string())
+            .or_insert_with(|| Value::String(fallback_version_id));
+        meta_object
             .entry("review_status".to_string())
             .or_insert_with(|| Value::String("pending".to_string()));
         meta_object
@@ -1533,6 +1772,9 @@ fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Opt
         meta_object
             .entry("created_by".to_string())
             .or_insert_with(|| Value::String(created_by));
+        meta_object
+            .entry("created_by_role".to_string())
+            .or_insert_with(|| Value::String("lawyer".to_string()));
         meta_object
             .entry("created_from".to_string())
             .or_insert_with(|| Value::String("playbook_ingest".to_string()));
@@ -1683,10 +1925,80 @@ fn deep_merge(target: &mut Value, patch: &Value) {
     }
 }
 
-fn increment_meta_version(clause: &mut Value) {
+fn meta_version(clause: &Value) -> u64 {
+    clause
+        .get("meta")
+        .and_then(|meta| meta.get("version"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+}
+
+fn meta_string(clause: &Value, key: &str) -> Option<String> {
+    clause
+        .get("meta")
+        .and_then(|meta| meta.get(key))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn generate_version_id(clause_id: &str, version: u64, action: &str) -> String {
+    let now = Utc::now()
+        .timestamp_nanos_opt()
+        .unwrap_or_else(|| Utc::now().timestamp_micros() * 1_000);
+    let seed = format!("{clause_id}:{version}:{action}:{now}");
+    format!("VER-{:016x}", fnv1a_64(seed.as_bytes()))
+}
+
+fn stable_version_id(clause: &Value) -> String {
+    let clause_id = clause
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let seed = json!({
+        "clause_id": clause_id,
+        "version": meta_version(clause),
+        "name": clause.get("name"),
+        "positions": clause.get("positions"),
+        "red_line": clause.get("red_line"),
+        "escalation_trigger": clause.get("escalation_trigger"),
+        "always_escalate": clause.get("always_escalate"),
+        "keywords": clause.get("keywords"),
+    });
+    format!("VER-{:016x}", hash_json_fnv1a(&seed))
+}
+
+fn ensure_clause_version_id(clause: &mut Value) -> String {
+    if let Some(existing) = meta_string(clause, "version_id") {
+        return existing;
+    }
+    let version_id = stable_version_id(clause);
+    set_meta_string(clause, "version_id", &version_id);
+    version_id
+}
+
+fn assign_fresh_version_id(clause: &mut Value, action: &str) -> String {
+    let previous = ensure_clause_version_id(clause);
+    set_meta_string(clause, "previous_version_id", &previous);
+    let clause_id = clause
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let version_id = generate_version_id(clause_id, meta_version(clause), action);
+    set_meta_string(clause, "version_id", &version_id);
+    version_id
+}
+
+fn increment_meta_version(clause: &mut Value, action: &str) {
+    let previous = ensure_clause_version_id(clause);
     let Some(object) = clause.as_object_mut() else {
         return;
     };
+    let clause_id = object
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
     let meta = object
         .entry("meta".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
@@ -1699,6 +2011,23 @@ fn increment_meta_version(clause: &mut Value) {
         .unwrap_or(1)
         + 1;
     meta_object.insert("version".to_string(), Value::Number(next.into()));
+    meta_object.insert("previous_version_id".to_string(), Value::String(previous));
+    meta_object.insert(
+        "version_id".to_string(),
+        Value::String(generate_version_id(&clause_id, next, action)),
+    );
+}
+
+fn set_meta_number(clause: &mut Value, key: &str, value: u64) {
+    let Some(object) = clause.as_object_mut() else {
+        return;
+    };
+    let meta = object
+        .entry("meta".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(meta_object) = meta.as_object_mut() {
+        meta_object.insert(key.to_string(), Value::Number(value.into()));
+    }
 }
 
 fn set_meta_string(clause: &mut Value, key: &str, value: &str) {
@@ -1714,19 +2043,21 @@ fn set_meta_string(clause: &mut Value, key: &str, value: &str) {
 }
 
 fn append_clause_history_entry(clause: &mut Value, approved_by: &str, action: &str) {
-    let version = clause
-        .get("meta")
-        .and_then(|meta| meta.get("version"))
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
+    let version = meta_version(clause);
+    let version_id = ensure_clause_version_id(clause);
+    let previous_version_id = meta_string(clause, "previous_version_id");
     let snapshot = snapshot_clause_fields(clause);
-    let entry = json!({
+    let mut entry = json!({
         "version": version,
+        "version_id": version_id,
         "fields_snapshot": snapshot,
         "approved_by": approved_by,
         "timestamp": Utc::now().to_rfc3339(),
         "action": action
     });
+    if let Some(previous_version_id) = previous_version_id {
+        entry["previous_version_id"] = Value::String(previous_version_id);
+    }
     if let Some(object) = clause.as_object_mut() {
         let history = object
             .entry("history".to_string())
@@ -1745,6 +2076,259 @@ fn snapshot_clause_fields(clause: &Value) -> Value {
         object.remove("raw_source_segment");
     }
     snapshot
+}
+
+#[derive(Clone)]
+struct VersionSnapshot {
+    clause_id: String,
+    clause_name: String,
+    version: u64,
+    version_id: String,
+    previous_version_id: Option<String>,
+    action: String,
+    timestamp: Option<String>,
+    snapshot: Value,
+}
+
+fn find_version_snapshot(clauses: &[Value], version_id: &str) -> Option<VersionSnapshot> {
+    for clause in clauses {
+        if meta_string(clause, "version_id").as_deref() == Some(version_id) {
+            return Some(VersionSnapshot {
+                clause_id: clause
+                    .get("clause_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string(),
+                clause_name: clause
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Unnamed clause")
+                    .to_string(),
+                version: meta_version(clause),
+                version_id: version_id.to_string(),
+                previous_version_id: meta_string(clause, "previous_version_id"),
+                action: "current".to_string(),
+                timestamp: meta_string(clause, "approved_at")
+                    .or_else(|| meta_string(clause, "created_at")),
+                snapshot: snapshot_clause_fields(clause),
+            });
+        }
+
+        if let Some(history) = clause.get("history").and_then(Value::as_array) {
+            for entry in history {
+                let entry_version_id =
+                    entry.get("version_id").and_then(Value::as_str).or_else(|| {
+                        entry
+                            .get("fields_snapshot")
+                            .and_then(|snapshot| snapshot.get("meta"))
+                            .and_then(|meta| meta.get("version_id"))
+                            .and_then(Value::as_str)
+                    });
+                if entry_version_id != Some(version_id) {
+                    continue;
+                }
+                let snapshot = entry
+                    .get("fields_snapshot")
+                    .cloned()
+                    .unwrap_or_else(|| snapshot_clause_fields(clause));
+                return Some(VersionSnapshot {
+                    clause_id: snapshot
+                        .get("clause_id")
+                        .and_then(Value::as_str)
+                        .or_else(|| clause.get("clause_id").and_then(Value::as_str))
+                        .unwrap_or("unknown")
+                        .to_string(),
+                    clause_name: snapshot
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .or_else(|| clause.get("name").and_then(Value::as_str))
+                        .unwrap_or("Unnamed clause")
+                        .to_string(),
+                    version: entry
+                        .get("version")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_else(|| meta_version(&snapshot)),
+                    version_id: version_id.to_string(),
+                    previous_version_id: entry
+                        .get("previous_version_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            snapshot
+                                .get("meta")
+                                .and_then(|meta| meta.get("previous_version_id"))
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        }),
+                    action: entry
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .unwrap_or("history")
+                        .to_string(),
+                    timestamp: entry
+                        .get("timestamp")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    snapshot,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn collect_version_diffs(from: &Value, to: &Value) -> Vec<VersionFieldDiff> {
+    let fields = [
+        ("Name", vec!["name"]),
+        ("Preferred", vec!["positions", "preferred"]),
+        ("Fallback 1", vec!["positions", "fallback_1"]),
+        ("Fallback 2", vec!["positions", "fallback_2"]),
+        ("Red line", vec!["red_line"]),
+        ("Escalation trigger", vec!["escalation_trigger"]),
+        ("Always escalate", vec!["always_escalate"]),
+        ("Keywords", vec!["keywords"]),
+        ("Review status", vec!["meta", "review_status"]),
+    ];
+
+    fields
+        .into_iter()
+        .filter_map(|(label, path)| {
+            let from_value = value_at_path(from, &path);
+            let to_value = value_at_path(to, &path);
+            if from_value == to_value {
+                return None;
+            }
+            Some(VersionFieldDiff {
+                field: label.to_string(),
+                from: format_compare_value(from_value),
+                to: format_compare_value(to_value),
+            })
+        })
+        .collect()
+}
+
+fn value_at_path<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut current = value;
+    for key in path {
+        current = current.get(*key)?;
+    }
+    Some(current)
+}
+
+fn format_compare_value(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(value)) if !value.trim().is_empty() => value.clone(),
+        Some(Value::String(_)) | None | Some(Value::Null) => "Not set".to_string(),
+        Some(Value::Bool(value)) => {
+            if *value {
+                "Yes".to_string()
+            } else {
+                "No".to_string()
+            }
+        }
+        Some(Value::Array(values)) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+            .if_empty("Not set"),
+        Some(value) => value.to_string(),
+    }
+}
+
+trait EmptyStringFallback {
+    fn if_empty(self, fallback: &str) -> String;
+}
+
+impl EmptyStringFallback for String {
+    fn if_empty(self, fallback: &str) -> String {
+        if self.trim().is_empty() {
+            fallback.to_string()
+        } else {
+            self
+        }
+    }
+}
+
+fn normalize_compare_audience(audience: &str) -> &'static str {
+    if audience.eq_ignore_ascii_case("lawyer") || audience.eq_ignore_ascii_case("legal") {
+        "lawyer"
+    } else {
+        "business"
+    }
+}
+
+fn build_version_explanation(
+    from: &VersionSnapshot,
+    to: &VersionSnapshot,
+    changed_fields: &[VersionFieldDiff],
+    audience: &str,
+    question: Option<&str>,
+) -> String {
+    let audience = normalize_compare_audience(audience);
+    if changed_fields.is_empty() {
+        return format!(
+            "{} v{} ({}) and v{} ({}) have no tracked field differences.",
+            to.clause_name, from.version, from.version_id, to.version, to.version_id
+        );
+    }
+
+    let field_summary = changed_fields
+        .iter()
+        .take(5)
+        .map(|diff| {
+            format!(
+                "{} changed from `{}` to `{}`",
+                diff.field, diff.from, diff.to
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let question_context = question
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| format!(" User asked: {value}"))
+        .unwrap_or_default();
+    let previous_context = to
+        .previous_version_id
+        .as_deref()
+        .map(|value| format!(" Previous version id: `{value}`."))
+        .unwrap_or_default();
+
+    if audience == "lawyer" {
+        format!(
+            "Legal version comparison for {}: v{} ({}) -> v{} ({}). {}. Review audit action `{}` and timestamp `{}` before relying on the newer wording.{}{}",
+            to.clause_name,
+            from.version,
+            from.version_id,
+            to.version,
+            to.version_id,
+            field_summary,
+            to.action,
+            to.timestamp.as_deref().unwrap_or("unknown"),
+            previous_context,
+            question_context
+        )
+    } else {
+        format!(
+            "Main difference for {}: v{} changed into v{}. {}. Use the newer version only after Legal has approved it.{}",
+            to.clause_name, from.version, to.version, field_summary, question_context
+        )
+    }
+}
+
+pub fn extract_version_ids_from_text(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for raw in text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-') {
+        let token = raw.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-');
+        if token.len() == 20
+            && token.starts_with("VER-")
+            && token[4..].chars().all(|ch| ch.is_ascii_hexdigit())
+            && !ids.iter().any(|id| id == token)
+        {
+            ids.push(token.to_string());
+        }
+    }
+    ids
 }
 
 fn history_entry_in_range(entry: &Value, from: Option<&str>, to: Option<&str>) -> bool {
@@ -2359,6 +2943,11 @@ mod tests {
     fn stamp_uploaded_playbook_preserves_source_metadata() {
         let mut playbook = Value::Array(vec![complete_clause()]);
         let mut existing_ids = HashSet::new();
+        let uploader = UploaderContext {
+            role: UploaderRole::Lawyer,
+            name: "Legal Counsel".to_string(),
+            email: Some("legal.counsel@siemens.com".to_string()),
+        };
 
         stamp_uploaded_playbook(
             &mut playbook,
@@ -2369,6 +2958,7 @@ mod tests {
             "General Commercial",
             "2026-04-25T21:00:00Z",
             &["Globex NDA.pdf".to_string()],
+            &uploader,
             &mut existing_ids,
         );
 
@@ -2388,6 +2978,85 @@ mod tests {
         assert_eq!(
             clause["meta"]["created_from"],
             Value::String("playbook_ingest".to_string())
+        );
+    }
+
+    #[test]
+    fn business_upload_stamp_marks_clause_pending_for_lawyer_review() {
+        let mut playbook = Value::Array(vec![complete_clause()]);
+        let mut existing_ids = HashSet::new();
+        let uploader = UploaderContext {
+            role: UploaderRole::Business,
+            name: "Procurement Lead".to_string(),
+            email: Some("procurement@siemens.com".to_string()),
+        };
+
+        stamp_uploaded_playbook(
+            &mut playbook,
+            "business-playbook",
+            "Business Playbook",
+            "opposite_party",
+            "Globex GmbH",
+            "General Commercial",
+            "2026-04-25T21:00:00Z",
+            &["Business Playbook.docx".to_string()],
+            &uploader,
+            &mut existing_ids,
+        );
+
+        let clause = &playbook[0];
+        assert_eq!(
+            clause["meta"]["review_status"],
+            Value::String("pending".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_by_role"],
+            Value::String("business".to_string())
+        );
+        assert_eq!(clause["meta"].get("approved_by"), None);
+        assert!(
+            clause["meta"]["version_id"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("VER-")
+        );
+    }
+
+    #[test]
+    fn lawyer_upload_stamp_marks_clause_approved_without_review_queue_item() {
+        let mut playbook = Value::Array(vec![complete_clause()]);
+        let mut existing_ids = HashSet::new();
+        let uploader = UploaderContext {
+            role: UploaderRole::Lawyer,
+            name: "Senior Legal".to_string(),
+            email: None,
+        };
+
+        stamp_uploaded_playbook(
+            &mut playbook,
+            "legal-playbook",
+            "Legal Playbook",
+            "opposite_party",
+            "Globex GmbH",
+            "General Commercial",
+            "2026-04-25T21:00:00Z",
+            &["Legal Playbook.pdf".to_string()],
+            &uploader,
+            &mut existing_ids,
+        );
+
+        let clause = &playbook[0];
+        assert_eq!(
+            clause["meta"]["review_status"],
+            Value::String("approved".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_by_role"],
+            Value::String("lawyer".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["approved_by"],
+            Value::String("Senior Legal".to_string())
         );
     }
 
@@ -2449,6 +3118,55 @@ mod tests {
         assert_eq!(
             clause["positions"]["fallback_1"],
             Value::String("150% cap".to_string())
+        );
+    }
+
+    #[test]
+    fn version_transition_assigns_unique_visible_version_id() {
+        let mut clause = complete_clause();
+        let first_id = ensure_clause_version_id(&mut clause);
+
+        increment_meta_version(&mut clause, "edit");
+        let second_id = meta_string(&clause, "version_id").unwrap();
+
+        assert_ne!(first_id, second_id);
+        assert!(second_id.starts_with("VER-"));
+        assert_eq!(
+            clause["meta"]["previous_version_id"],
+            Value::String(first_id)
+        );
+    }
+
+    #[test]
+    fn restore_version_id_links_to_restored_source() {
+        let mut clause = complete_clause();
+        let restored_from = ensure_clause_version_id(&mut clause);
+
+        increment_meta_version(&mut clause, "restore");
+        set_meta_string(&mut clause, "restored_from_version_id", &restored_from);
+
+        assert_eq!(
+            clause["meta"]["restored_from_version_id"],
+            Value::String(restored_from.clone())
+        );
+        assert_ne!(
+            clause["meta"]["version_id"].as_str().unwrap_or_default(),
+            restored_from
+        );
+    }
+
+    #[test]
+    fn version_id_extraction_finds_two_unique_ids_in_question_text() {
+        let ids = extract_version_ids_from_text(
+            "Explain difference between VER-aaaaaaaaaaaaaaaa and VER-bbbbbbbbbbbbbbbb.",
+        );
+
+        assert_eq!(
+            ids,
+            vec![
+                "VER-aaaaaaaaaaaaaaaa".to_string(),
+                "VER-bbbbbbbbbbbbbbbb".to_string()
+            ]
         );
     }
 

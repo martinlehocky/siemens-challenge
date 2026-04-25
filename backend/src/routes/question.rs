@@ -5,6 +5,8 @@ use tokio::fs;
 use tracing::{info, instrument, warn};
 use utoipa::ToSchema;
 
+use crate::routes::playbook::{compare_versions, extract_version_ids_from_text};
+
 #[derive(Deserialize)]
 pub struct QuestionParams {
     pub q: Option<String>,
@@ -80,6 +82,10 @@ async fn answer_question(
             StatusCode::BAD_REQUEST,
             "question `q` must not be empty".to_string(),
         ));
+    }
+
+    if let Some(answer) = answer_version_compare_question(&body.q).await? {
+        return Ok((StatusCode::OK, Json(answer)));
     }
 
     let playbook = load_approved_playbook_context().await?;
@@ -184,6 +190,25 @@ async fn answer_question(
 
     info!("question answered");
     Ok((StatusCode::OK, Json(structured)))
+}
+
+async fn answer_version_compare_question(
+    question: &str,
+) -> Result<Option<QuestionAnswer>, (StatusCode, String)> {
+    let ids = extract_version_ids_from_text(question);
+    if ids.len() != 2 {
+        return Ok(None);
+    }
+
+    let comparison = compare_versions(&ids[0], &ids[1], "business", Some(question)).await?;
+    Ok(Some(QuestionAnswer {
+        answer: comparison.explanation,
+        clause_ref: format!("{} {}", comparison.clause_id, comparison.clause_name),
+        position_used: "version_compare".to_string(),
+        escalation_required: false,
+        next_action: "Open Version History for the detailed diff before relying on the change."
+            .to_string(),
+    }))
 }
 
 async fn load_approved_playbook_context() -> Result<Value, (StatusCode, String)> {

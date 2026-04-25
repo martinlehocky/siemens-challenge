@@ -5,11 +5,11 @@ use axum::{
 };
 use routes::{
     ApiDoc, approve_email_queue, approve_evolve, approve_playbook_clause, create_escalation,
-    get_clause_history, get_email_queue, get_escalations, get_evolve, get_playbook,
-    get_playbook_clause, get_playbook_history, get_playbook_review, get_playbooks, ingest_email,
-    patch_playbook, patch_playbook_clause, post_playbook, post_question, reject_email_queue,
-    reject_evolve, resolve_escalation, restore_clause_version, run_email_processing_loop,
-    run_evolve_analysis,
+    explain_version_compare, get_clause_history, get_email_queue, get_escalations, get_evolve,
+    get_playbook, get_playbook_clause, get_playbook_history, get_playbook_review, get_playbooks,
+    ingest_email, patch_playbook, patch_playbook_clause, post_playbook, post_question,
+    reject_email_queue, reject_evolve, resolve_escalation, restore_clause_version,
+    run_email_processing_loop, run_evolve_analysis,
 };
 use std::net::SocketAddr;
 use tracing::info;
@@ -53,6 +53,10 @@ async fn main() {
             post(approve_playbook_clause),
         )
         .route("/playbook/{clause_id}/history", get(get_clause_history))
+        .route(
+            "/playbook/versions/compare/explain",
+            post(explain_version_compare),
+        )
         .route(
             "/playbook/{clause_id}/restore/{version}",
             post(restore_clause_version),

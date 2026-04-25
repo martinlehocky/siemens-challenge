@@ -144,7 +144,7 @@ function formatLabel(value: string) {
 }
 
 export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) {
-  const { clearPlaybookClauseSelection, selectedPlaybookClauseRef } = useAuth();
+  const { clearPlaybookClauseSelection, selectedPlaybookClauseRef, userRole } = useAuth();
   const [clauses, setClauses] = useState<Clause[]>([]);
   const [playbooks, setPlaybooks] = useState<PlaybookSummary[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -348,20 +348,19 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
           <span className="text-xs text-slate-500">
             {filteredClauses.length} of {clauses.length} clauses
           </span>
-          {readOnly ? (
+          {readOnly && (
             <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600">
               Read-only
             </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowUpload(true)}
-              className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white hover:bg-siemens-dark"
-            >
-              <i className="ri-upload-cloud-2-line mr-2" />
-              New playbook
-            </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowUpload(true)}
+            className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white hover:bg-siemens-dark"
+          >
+            <i className="ri-upload-cloud-2-line mr-2" />
+            New playbook
+          </button>
         </div>
       </header>
 
@@ -641,8 +640,9 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
         </section>
       </main>
 
-      {!readOnly && showUpload && (
+      {showUpload && (
         <PlaybookUploadModal
+          uploaderRole={userRole === "business" ? "business" : "lawyer"}
           onUploadComplete={() => {
             setShowUpload(false);
             void refresh();

@@ -6,6 +6,8 @@ export interface HistoryNodeData {
   clauseName: string;
   version: string;
   versionNumber: number;
+  versionId?: string;
+  previousVersionId?: string;
   date: string;
   timestampLabel: string;
   author: string;
@@ -43,9 +45,16 @@ export default function HistoryNode({
     >
       <div className="p-5">
         <div className="mb-2 flex items-center justify-between">
-          <span className="rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
-            {data.version}
-          </span>
+          <div className="flex flex-col gap-1">
+            <span className="w-fit rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
+              {data.version}
+            </span>
+            {data.versionId && (
+              <span className="font-mono text-[11px] font-semibold text-slate-500">
+                {data.versionId}
+              </span>
+            )}
+          </div>
           {showActionBadge && (
             <span className="flex items-center gap-1 text-xs font-medium text-siemens">
               <i className="ri-checkbox-circle-fill"></i>
@@ -76,7 +85,7 @@ export default function HistoryNode({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens"
           >
             <i className="ri-file-list-3-line"></i>
-            View overview
+            View diff
           </button>
 
           {canRevert && (

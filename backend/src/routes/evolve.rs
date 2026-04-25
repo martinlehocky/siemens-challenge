@@ -334,6 +334,7 @@ fn deep_merge(target: &mut Value, patch: &Value) {
 }
 
 fn normalize_clause(clause: &mut Value) {
+    let fallback_version_id = stable_version_id(clause);
     if let Some(object) = clause.as_object_mut() {
         let meta = object
             .entry("meta".to_string())
@@ -348,6 +349,9 @@ fn normalize_clause(clause: &mut Value) {
             meta_object
                 .entry("pending_evolve".to_string())
                 .or_insert(Value::Bool(false));
+            meta_object
+                .entry("version_id".to_string())
+                .or_insert(Value::String(fallback_version_id));
         }
         object
             .entry("history".to_string())
@@ -357,17 +361,23 @@ fn normalize_clause(clause: &mut Value) {
 
 fn append_history(clause: &mut Value, approved_by: &str, action: &str) {
     let version = meta_version(clause);
+    let version_id = ensure_version_id(clause);
+    let previous_version_id = meta_string(clause, "previous_version_id");
     let mut snapshot = clause.clone();
     if let Some(object) = snapshot.as_object_mut() {
         object.remove("history");
     }
-    let entry = json!({
+    let mut entry = json!({
         "version": version,
+        "version_id": version_id,
         "fields_snapshot": snapshot,
         "approved_by": approved_by,
         "timestamp": Utc::now().to_rfc3339(),
         "action": action
     });
+    if let Some(previous_version_id) = previous_version_id {
+        entry["previous_version_id"] = Value::String(previous_version_id);
+    }
     if let Some(object) = clause.as_object_mut() {
         object
             .entry("history".to_string())
@@ -379,9 +389,20 @@ fn append_history(clause: &mut Value, approved_by: &str, action: &str) {
 }
 
 fn increment_meta_version(clause: &mut Value) {
+    let previous = ensure_version_id(clause);
     let next = meta_version(clause) + 1;
+    let clause_id = clause
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
     if let Some(meta) = clause.get_mut("meta").and_then(Value::as_object_mut) {
         meta.insert("version".to_string(), Value::Number(next.into()));
+        meta.insert("previous_version_id".to_string(), Value::String(previous));
+        meta.insert(
+            "version_id".to_string(),
+            Value::String(generate_version_id(&clause_id, next, "evolve")),
+        );
     }
 }
 
@@ -402,6 +423,51 @@ fn meta_version(clause: &Value) -> u64 {
         .and_then(|meta| meta.get("version"))
         .and_then(Value::as_u64)
         .unwrap_or(1)
+}
+
+fn meta_string(clause: &Value, key: &str) -> Option<String> {
+    clause
+        .get("meta")
+        .and_then(|meta| meta.get(key))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn stable_version_id(clause: &Value) -> String {
+    let seed = json!({
+        "clause_id": clause.get("clause_id"),
+        "version": meta_version(clause),
+        "name": clause.get("name"),
+        "positions": clause.get("positions"),
+        "red_line": clause.get("red_line"),
+        "escalation_trigger": clause.get("escalation_trigger"),
+    });
+    format!("VER-{:016x}", fnv1a_64(seed.to_string().as_bytes()))
+}
+
+fn generate_version_id(clause_id: &str, version: u64, action: &str) -> String {
+    let now = Utc::now()
+        .timestamp_nanos_opt()
+        .unwrap_or_else(|| Utc::now().timestamp_micros() * 1_000);
+    let seed = format!("{clause_id}:{version}:{action}:{now}");
+    format!("VER-{:016x}", fnv1a_64(seed.as_bytes()))
+}
+
+fn ensure_version_id(clause: &mut Value) -> String {
+    if let Some(existing) = meta_string(clause, "version_id") {
+        return existing;
+    }
+    let version_id = stable_version_id(clause);
+    if let Some(object) = clause.as_object_mut() {
+        let meta = object
+            .entry("meta".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(meta_object) = meta.as_object_mut() {
+            meta_object.insert("version_id".to_string(), Value::String(version_id.clone()));
+        }
+    }
+    version_id
 }
 
 fn fnv1a_64(input: &[u8]) -> u64 {

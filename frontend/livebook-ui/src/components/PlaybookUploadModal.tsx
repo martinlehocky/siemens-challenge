@@ -23,6 +23,7 @@ const SIEMENS_LAW_TYPES = [
 ];
 
 interface PlaybookUploadModalProps {
+  uploaderRole?: "business" | "lawyer";
   onUploadComplete: () => void;
   onClose?: () => void;
 }
@@ -46,6 +47,7 @@ function defaultNameFromFile(file?: File) {
 }
 
 export default function PlaybookUploadModal({
+  uploaderRole = "lawyer",
   onUploadComplete,
   onClose,
 }: PlaybookUploadModalProps) {
@@ -90,6 +92,17 @@ export default function PlaybookUploadModal({
     formData.append("playbook_type", "opposite_party");
     formData.append("party_name", oppositePartyName);
     formData.append("law_type", lawType);
+    formData.append("uploaded_by_role", uploaderRole);
+    formData.append(
+      "uploaded_by_name",
+      uploaderRole === "lawyer" ? "Legal Counsel" : "Business User"
+    );
+    formData.append(
+      "uploaded_by_email",
+      uploaderRole === "lawyer"
+        ? "legal.counsel@siemens.com"
+        : "business.user@siemens.com"
+    );
 
     try {
       const response = await fetch("/api/playbook", {
@@ -166,7 +179,7 @@ export default function PlaybookUploadModal({
                   Create a Playbook
                 </h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  Upload PDF, DOCX, or XLSX source files
+                  Upload PDF, DOCX, or XLSX source files as {uploaderRole === "lawyer" ? "Legal Counsel" : "Business User"}
                 </p>
               </div>
               {onClose && (

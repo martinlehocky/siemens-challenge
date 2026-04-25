@@ -11,9 +11,9 @@ pub use email::{
 pub use escalation::{create_escalation, get_escalations, resolve_escalation};
 pub use evolve::{approve_evolve, get_evolve, reject_evolve, run_evolve_analysis};
 pub use playbook::{
-    approve_playbook_clause, get_clause_history, get_playbook, get_playbook_clause,
-    get_playbook_history, get_playbook_review, get_playbooks, patch_playbook,
-    patch_playbook_clause, post_playbook, restore_clause_version,
+    approve_playbook_clause, explain_version_compare, get_clause_history, get_playbook,
+    get_playbook_clause, get_playbook_history, get_playbook_review, get_playbooks,
+    patch_playbook, patch_playbook_clause, post_playbook, restore_clause_version,
 };
 pub use question::{get_question, post_question};
 use utoipa::OpenApi;
@@ -30,6 +30,7 @@ use utoipa::OpenApi;
         crate::routes::playbook::patch_playbook_clause,
         crate::routes::playbook::approve_playbook_clause,
         crate::routes::playbook::get_clause_history,
+        crate::routes::playbook::explain_version_compare,
         crate::routes::playbook::restore_clause_version,
         crate::routes::playbook::get_playbook_history,
         crate::routes::question::get_question,

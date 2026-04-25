@@ -1,6 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  buildVersionDiffRows,
+  diffWords,
+  getPreviousVersionItem,
+  type VersionDiffRow,
+} from "@/lib/versionDiff";
 import HistoryNode, { type HistoryNodeData } from "./HistoryNode";
 
 const API_BASE = "/api/backend";
@@ -24,11 +30,16 @@ interface Clause {
     approved_by?: string;
     review_status?: string;
     pending_evolve?: boolean;
+    version_id?: string;
+    previous_version_id?: string;
+    restored_from_version_id?: string;
   };
 }
 
 interface ClauseHistory {
   version: number;
+  version_id?: string;
+  previous_version_id?: string;
   approved_by?: string;
   timestamp?: string;
   action?: string;
@@ -44,6 +55,12 @@ interface TimelineItem {
 
 interface PlaybookHistoryProps {
   canRestore?: boolean;
+  audience?: "business" | "lawyer";
+}
+
+interface VersionCompareResponse {
+  explanation: string;
+  changed_fields: VersionDiffRow[];
 }
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -124,15 +141,26 @@ function buildHistoryItem(
   const clauseName = entry.fields_snapshot?.name ?? clause.name ?? clause.clause_id;
   const action = entry.action ?? "change";
   const date = formatTimestamp(entry.timestamp);
+  const snapshot = snapshotForOverview(clause, entry.fields_snapshot);
+  const snapshotMeta = getRecord(snapshot.meta);
+  const versionId =
+    entry.version_id ??
+    (typeof snapshotMeta?.version_id === "string" ? snapshotMeta.version_id : undefined);
 
   return {
     sortTime: historySortTime(entry.timestamp),
     item: {
-      id: `${clause.clause_id}:${entry.version}:${entry.timestamp ?? "no-timestamp"}`,
+      id: `${clause.clause_id}:${versionId ?? entry.version}:${entry.timestamp ?? "no-timestamp"}`,
       clauseId: clause.clause_id,
       clauseName,
       version: `v${entry.version}`,
       versionNumber: entry.version,
+      versionId,
+      previousVersionId:
+        entry.previous_version_id ??
+        (typeof snapshotMeta?.previous_version_id === "string"
+          ? snapshotMeta.previous_version_id
+          : undefined),
       date,
       timestampLabel: action === "restore" ? "Restored" : "Created",
       author: entry.approved_by ? `Approved by ${entry.approved_by}` : "Unknown approver",
@@ -140,7 +168,7 @@ function buildHistoryItem(
       summary: snapshotSummary(entry.fields_snapshot),
       isActive: false,
       isCurrent: false,
-      snapshot: snapshotForOverview(clause, entry.fields_snapshot),
+      snapshot,
     },
   };
 }
@@ -150,8 +178,6 @@ function buildCurrentHistoryItem(
   entries: ClauseHistory[]
 ): TimelineItem | null {
   const currentVersion = clause.meta?.version ?? 1;
-  if (entries.length === 0 && currentVersion <= 1) return null;
-
   const currentVersionMarker =
     newestHistoryEntry(entries.filter((entry) => entry.version === currentVersion)) ??
     newestHistoryEntry(entries);
@@ -165,12 +191,14 @@ function buildCurrentHistoryItem(
     sortTime,
     item: {
       id: `${clause.clause_id}:current:${currentVersion}:${
-        currentVersionMarker?.timestamp ?? "no-timestamp"
+        clause.meta?.version_id ?? currentVersionMarker?.timestamp ?? "no-timestamp"
       }`,
       clauseId: clause.clause_id,
       clauseName: clause.name ?? clause.clause_id,
       version: `v${currentVersion}`,
       versionNumber: currentVersion,
+      versionId: clause.meta?.version_id,
+      previousVersionId: clause.meta?.previous_version_id,
       date: formatTimestamp(currentVersionMarker?.timestamp),
       timestampLabel: action === "restore" ? "Restored" : "Activated",
       author: approvedBy ? `Approved by ${approvedBy}` : "Current playbook version",
@@ -201,12 +229,84 @@ function formatFieldLabel(key: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryProps) {
+function MetaTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+        {label}
+      </p>
+      <p className="mt-1 truncate text-sm font-medium text-slate-800">{value}</p>
+    </div>
+  );
+}
+
+function DiffRow({ row }: { row: VersionDiffRow }) {
+  const diff = diffWords(row.from, row.to);
+  return (
+    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
+        <h4 className="text-sm font-semibold text-slate-900">{row.field}</h4>
+        <span className="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">
+          Changed
+        </span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2">
+        <div className="border-b border-slate-100 p-4 md:border-b-0 md:border-r">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+            Previous
+          </p>
+          <p className="text-sm leading-7 text-slate-800">
+            {diff.removed.map((part, index) => (
+              <span
+                key={`${part.token}-${index}`}
+                className={
+                  part.changed
+                    ? "rounded bg-red-50 px-1 text-red-700 line-through"
+                    : undefined
+                }
+              >
+                {part.token}
+              </span>
+            ))}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+            Selected
+          </p>
+          <p className="text-sm leading-7 text-slate-800">
+            {diff.added.map((part, index) => (
+              <span
+                key={`${part.token}-${index}`}
+                className={
+                  part.changed
+                    ? "rounded bg-emerald-50 px-1 text-emerald-700"
+                    : undefined
+                }
+              >
+                {part.token}
+              </span>
+            ))}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function PlaybookHistory({
+  canRestore = true,
+  audience = "business",
+}: PlaybookHistoryProps) {
   const [clauses, setClauses] = useState<Clause[]>([]);
   const [clauseHistory, setClauseHistory] = useState<ClauseHistoryMap>({});
   const [isLoading, setIsLoading] = useState(true);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [overviewItem, setOverviewItem] = useState<HistoryNodeData | null>(null);
+  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
+  const [isExplaining, setIsExplaining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -263,8 +363,18 @@ export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryPr
     }));
   }, [clauseHistory, clauses]);
 
-  const overviewPositions = getRecord(overviewItem?.snapshot.positions);
   const overviewMeta = getRecord(overviewItem?.snapshot.meta);
+  const previousOverviewItem = useMemo(
+    () => (overviewItem ? getPreviousVersionItem(overviewItem, historyItems) : null),
+    [historyItems, overviewItem]
+  );
+  const diffRows = useMemo(
+    () =>
+      overviewItem
+        ? buildVersionDiffRows(previousOverviewItem?.snapshot, overviewItem.snapshot)
+        : [],
+    [overviewItem, previousOverviewItem]
+  );
 
   const restoreVersion = useCallback(
     async (item: HistoryNodeData) => {
@@ -290,6 +400,36 @@ export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryPr
     },
     [loadHistory]
   );
+
+  const explainDiff = useCallback(async () => {
+    if (!overviewItem?.versionId || !previousOverviewItem?.versionId) return;
+    setIsExplaining(true);
+    setAiExplanation(null);
+    try {
+      const response = await apiJson<VersionCompareResponse>(
+        "/playbook/versions/compare/explain",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            from_version_id: previousOverviewItem.versionId,
+            to_version_id: overviewItem.versionId,
+            audience,
+            question: "Explain this version difference from the version history diff modal.",
+          }),
+        }
+      );
+      setAiExplanation(response.explanation);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsExplaining(false);
+    }
+  }, [audience, overviewItem, previousOverviewItem]);
+
+  const openDiff = useCallback((item: HistoryNodeData) => {
+    setOverviewItem(item);
+    setAiExplanation(null);
+  }, []);
 
   return (
     <div className="flex h-screen flex-col bg-gray-50">
@@ -361,7 +501,7 @@ export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryPr
                       data={item}
                       canRevert={canRestore && !item.isCurrent}
                       isReverting={restoringId === item.id}
-                      onViewOverview={setOverviewItem}
+                      onViewOverview={openDiff}
                       onRevert={restoreVersion}
                     />
                   </div>
@@ -374,17 +514,18 @@ export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryPr
 
       {overviewItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-6">
-          <div className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+          <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
             <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide text-siemens-dark">
-                  Playbook overview
+                  Version diff
                 </p>
                 <h3 className="mt-1 text-lg font-semibold text-slate-900">
                   {overviewItem.version} · {overviewItem.clauseName}
                 </h3>
-                <p className="mt-1 text-sm text-slate-500">
-                  {overviewItem.timestampLabel}: {overviewItem.date}
+                <p className="mt-1 font-mono text-xs text-slate-500">
+                  {previousOverviewItem?.versionId ?? "No previous version"} →{" "}
+                  {overviewItem.versionId ?? "Unknown version ID"}
                 </p>
               </div>
               <button
@@ -398,81 +539,53 @@ export default function PlaybookHistory({ canRestore = true }: PlaybookHistoryPr
             </div>
 
             <div className="min-h-0 overflow-auto px-6 py-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Clause ID
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatFieldValue(overviewItem.snapshot.clause_id)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Status
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatFieldValue(overviewMeta?.review_status)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Approved By
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatFieldValue(overviewMeta?.approved_by)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Always Escalate
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-slate-800">
-                    {formatFieldValue(overviewItem.snapshot.always_escalate)}
-                  </p>
-                </div>
+              <div className="mb-5 grid gap-3 sm:grid-cols-4">
+                <MetaTile label="Clause ID" value={formatFieldValue(overviewItem.snapshot.clause_id)} />
+                <MetaTile label="Status" value={formatFieldValue(overviewMeta?.review_status)} />
+                <MetaTile label="Action" value={formatFieldLabel(overviewItem.action)} />
+                <MetaTile label="Created" value={overviewItem.date} />
               </div>
 
-              {overviewPositions && (
-                <div className="mt-6 space-y-4">
-                  {Object.entries(overviewPositions).map(([key, value]) => (
-                    <div key={key}>
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                        {formatFieldLabel(key)}
-                      </p>
-                      <p className="mt-1 text-sm leading-relaxed text-slate-800">
-                        {formatFieldValue(value)}
-                      </p>
-                    </div>
+              {!previousOverviewItem ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                  This is first tracked version for this clause, so no previous version exists.
+                </div>
+              ) : diffRows.length === 0 ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                  No tracked playbook fields changed between these versions.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {diffRows.map((row) => (
+                    <DiffRow key={row.field} row={row} />
                   ))}
                 </div>
               )}
 
-              <div className="mt-6 space-y-4">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Red Line
-                  </p>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-800">
-                    {formatFieldValue(overviewItem.snapshot.red_line)}
-                  </p>
+              <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">
+                      AI difference explanation
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Uses the visible version IDs from this comparison
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void explainDiff()}
+                    disabled={!previousOverviewItem || !overviewItem.versionId || isExplaining}
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isExplaining ? "Explaining..." : "Ask AI"}
+                  </button>
                 </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Escalation Trigger
+                {aiExplanation && (
+                  <p className="mt-3 whitespace-pre-wrap rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-sm leading-relaxed text-cyan-900">
+                    {aiExplanation}
                   </p>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-800">
-                    {formatFieldValue(overviewItem.snapshot.escalation_trigger)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Keywords
-                  </p>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-800">
-                    {formatFieldValue(overviewItem.snapshot.keywords)}
-                  </p>
-                </div>
+                )}
               </div>
             </div>
           </div>

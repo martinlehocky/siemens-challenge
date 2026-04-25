@@ -103,20 +103,20 @@ function formatFieldValue(value: unknown) {
 function DiffRow({ row }: { row: VersionDiffRow }) {
   const diff = diffWords(row.from, row.to);
   return (
-    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
-        <h5 className="text-sm font-semibold text-slate-900">{row.field}</h5>
+    <section className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
+        <h5 className="text-sm font-semibold text-foreground">{row.field}</h5>
         <span className="rounded bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">
           Changed
         </span>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2">
-        <div className="border-b border-slate-100 p-4 md:border-b-0 md:border-r">
-          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <div className="border-b border-border p-4 md:border-b-0 md:border-r">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
             Previous
           </p>
-          <p className="text-sm leading-7 text-slate-800">
+          <p className="text-sm leading-7 text-foreground/90">
             {diff.removed.map((part, index) => (
               <span
                 key={`${part.token}-${index}`}
@@ -132,11 +132,11 @@ function DiffRow({ row }: { row: VersionDiffRow }) {
           </p>
         </div>
         <div className="p-4">
-          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
             Selected
           </p>
-          <p className="text-sm leading-7 text-slate-800">
+          <p className="text-sm leading-7 text-foreground/90">
             {diff.added.map((part, index) => (
               <span
                 key={`${part.token}-${index}`}
@@ -169,68 +169,68 @@ function VersionCard({
     <button
       type="button"
       onClick={() => onOpen(version)}
-      className={`w-full rounded-lg bg-white p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
+      className={`w-full rounded-lg bg-card p-5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
         active
           ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
-          : "border border-slate-200 border-l-4 border-l-slate-300"
+          : "border border-border border-l-4 border-l-slate-300"
       }`}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <span className="rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
           {version.label}
         </span>
-        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+        <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
           {version.diff_summary?.changed_clause_count ?? version.changed_clause_ids?.length ?? 0} changes
         </span>
       </div>
-      <p className="text-sm font-semibold text-slate-900">
+      <p className="text-sm font-semibold text-foreground">
         {formatAction(version.action)}
       </p>
-      <p className="mt-1 text-xs text-slate-500">{formatTimestamp(version.timestamp)}</p>
-      <p className="mt-3 font-mono text-[11px] text-slate-500">{version.version_id}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{formatTimestamp(version.timestamp)}</p>
+      <p className="mt-3 font-mono text-[11px] text-muted-foreground">{version.version_id}</p>
     </button>
   );
 }
 
 function ClauseSnapshotCard({ clause }: { clause: Clause }) {
   return (
-    <article className="rounded-lg border border-slate-200 bg-white p-4">
+    <article className="rounded-lg border border-border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-xs text-slate-500">
+          <p className="font-mono text-xs text-muted-foreground">
             {clause.original_clause_id ?? clause.clause_id}
           </p>
-          <h5 className="mt-1 text-sm font-semibold text-slate-900">
+          <h5 className="mt-1 text-sm font-semibold text-foreground">
             {clause.name ?? "Unnamed clause"}
           </h5>
         </div>
-        <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-500">
+        <span className="rounded-full bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
           {clause.meta?.review_status ?? "unknown"}
         </span>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
-        <p className="text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-800">Preferred:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground">
+          <span className="font-semibold text-foreground/90">Preferred:</span>{" "}
           {formatFieldValue(clause.positions?.preferred)}
         </p>
-        <p className="text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-800">Fallback 1:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground">
+          <span className="font-semibold text-foreground/90">Fallback 1:</span>{" "}
           {formatFieldValue(clause.positions?.fallback_1)}
         </p>
-        <p className="text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-800">Fallback 2:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground">
+          <span className="font-semibold text-foreground/90">Fallback 2:</span>{" "}
           {formatFieldValue(clause.positions?.fallback_2)}
         </p>
-        <p className="text-xs leading-5 text-slate-600">
-          <span className="font-semibold text-slate-800">Always escalate:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground">
+          <span className="font-semibold text-foreground/90">Always escalate:</span>{" "}
           {formatFieldValue(clause.always_escalate)}
         </p>
-        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
-          <span className="font-semibold text-slate-800">Red line:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground md:col-span-2">
+          <span className="font-semibold text-foreground/90">Red line:</span>{" "}
           {formatFieldValue(clause.red_line)}
         </p>
-        <p className="text-xs leading-5 text-slate-600 md:col-span-2">
-          <span className="font-semibold text-slate-800">Escalation:</span>{" "}
+        <p className="text-xs leading-5 text-muted-foreground md:col-span-2">
+          <span className="font-semibold text-foreground/90">Escalation:</span>{" "}
           {formatFieldValue(clause.escalation_trigger)}
         </p>
       </div>
@@ -322,11 +322,11 @@ export default function PlaybookHistory({
   }, []);
 
   return (
-    <div className="flex h-screen flex-col bg-gray-50">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
+    <div className="flex h-screen flex-col bg-background">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-6 py-4">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-slate-900">Version History</h2>
-          <p className="text-sm text-slate-500">
+          <h2 className="text-lg font-semibold text-foreground">Version History</h2>
+          <p className="text-sm text-muted-foreground">
             Track playbook evolution by selected playbook
           </p>
         </div>
@@ -337,7 +337,7 @@ export default function PlaybookHistory({
               setSelectedPlaybookId(event.target.value);
               setOverview(null);
             }}
-            className="min-w-72 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+            className="min-w-72 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground/80 outline-none focus:border-siemens"
           >
             {playbooks.map((playbook) => (
               <option key={playbook.id} value={playbook.id}>
@@ -359,7 +359,7 @@ export default function PlaybookHistory({
             <button
               type="button"
               onClick={() => void loadVersions(selectedPlaybookId)}
-              className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700"
+              className="rounded-lg border border-red-200 bg-card px-3 py-1.5 text-xs font-semibold text-red-700"
             >
               Retry
             </button>
@@ -367,27 +367,27 @@ export default function PlaybookHistory({
         )}
 
         {selectedPlaybook && (
-          <div className="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-            <span className="font-semibold text-slate-900">{selectedPlaybook.name}</span>{" "}
+          <div className="mb-4 rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">{selectedPlaybook.name}</span>{" "}
             · {selectedPlaybook.law_type ?? "General Commercial"} ·{" "}
             {selectedPlaybook.party_name ?? "Opposite party"}
           </div>
         )}
 
         {isLoading && versions.length === 0 ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-slate-500">
+          <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
             Loading version history...
           </div>
         ) : versions.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
+          <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
             No versions yet
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200 bg-slate-50/70">
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/70">
             <div className="w-max min-w-full px-6 py-8">
               <div className="relative flex w-max min-w-full items-start gap-8">
                 {versions.length > 1 && (
-                  <div className="absolute left-44 right-44 top-5 h-0.5 bg-slate-200" />
+                  <div className="absolute left-44 right-44 top-5 h-0.5 bg-border" />
                 )}
                 {versions.map((version, index) => (
                   <div
@@ -395,10 +395,10 @@ export default function PlaybookHistory({
                     className="relative flex w-[22rem] shrink-0 flex-col items-center"
                   >
                     <div
-                      className={`z-10 mb-6 flex h-10 w-10 items-center justify-center rounded-full border-4 bg-white ${
+                      className={`z-10 mb-6 flex h-10 w-10 items-center justify-center rounded-full border-4 bg-card ${
                         index === 0
                           ? "border-siemens text-siemens"
-                          : "border-slate-300 text-slate-400"
+                          : "border-border text-muted-foreground/70"
                       }`}
                     >
                       <i className={index === 0 ? "ri-checkbox-circle-fill" : "ri-circle-line"} />
@@ -417,17 +417,17 @@ export default function PlaybookHistory({
       </main>
 
       {overview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-6">
-          <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
-            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-6">
+          <div className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-card shadow-xl">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 py-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold uppercase tracking-wide text-siemens-dark">
                   Playbook version
                 </p>
-                <h3 className="mt-1 text-lg font-semibold text-slate-900">
+                <h3 className="mt-1 text-lg font-semibold text-foreground">
                   {overview.label} · {selectedPlaybook?.name ?? overview.playbook_id}
                 </h3>
-                <p className="mt-1 font-mono text-xs text-slate-500">
+                <p className="mt-1 font-mono text-xs text-muted-foreground">
                   {overview.version_id} · {formatAction(overview.action)} ·{" "}
                   {formatTimestamp(overview.timestamp)}
                 </p>
@@ -435,7 +435,7 @@ export default function PlaybookHistory({
               <button
                 type="button"
                 onClick={() => setOverview(null)}
-                className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-lg p-2 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground/80"
                 aria-label="Close overview"
               >
                 <i className="ri-close-line text-lg"></i>
@@ -444,18 +444,18 @@ export default function PlaybookHistory({
 
             <div className="min-h-0 overflow-auto px-6 py-5">
               {isLoadingDetail ? (
-                <div className="p-6 text-sm text-slate-500">Loading version...</div>
+                <div className="p-6 text-sm text-muted-foreground">Loading version...</div>
               ) : (
                 <>
                   <section className="mb-6">
                     <div className="mb-3 flex items-center gap-2">
                       <i className="ri-git-compare-line text-siemens"></i>
-                      <h4 className="text-sm font-semibold text-slate-900">
+                      <h4 className="text-sm font-semibold text-foreground">
                         Changed clauses
                       </h4>
                     </div>
                     {!overview.diff || overview.diff.length === 0 ? (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                      <div className="rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
                         No tracked clause changes for this version.
                       </div>
                     ) : (
@@ -463,23 +463,23 @@ export default function PlaybookHistory({
                         {overview.diff.map((clause) => (
                           <section
                             key={`${clause.clause_id}-${clause.status}`}
-                            className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+                            className="rounded-lg border border-border bg-muted/40 p-4"
                           >
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                               <div>
-                                <p className="font-mono text-xs text-slate-500">
+                                <p className="font-mono text-xs text-muted-foreground">
                                   {clause.clause_id}
                                 </p>
-                                <h5 className="mt-1 text-sm font-semibold text-slate-900">
+                                <h5 className="mt-1 text-sm font-semibold text-foreground">
                                   {clause.name}
                                 </h5>
                               </div>
-                              <span className="rounded bg-white px-2 py-1 text-xs font-semibold text-slate-600">
+                              <span className="rounded bg-card px-2 py-1 text-xs font-semibold text-muted-foreground">
                                 {clause.status}
                               </span>
                             </div>
                             {clause.changed_fields.length === 0 ? (
-                              <p className="text-sm text-slate-500">
+                              <p className="text-sm text-muted-foreground">
                                 Clause {clause.status}.
                               </p>
                             ) : (
@@ -498,7 +498,7 @@ export default function PlaybookHistory({
                   <section>
                     <div className="mb-3 flex items-center gap-2">
                       <i className="ri-book-open-line text-siemens"></i>
-                      <h4 className="text-sm font-semibold text-slate-900">
+                      <h4 className="text-sm font-semibold text-foreground">
                         Full playbook snapshot
                       </h4>
                     </div>

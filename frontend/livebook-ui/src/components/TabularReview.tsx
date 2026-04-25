@@ -1,6 +1,19 @@
 "use client";
 
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FileSearchIcon,
+  PlusIcon,
+  SearchIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Notice, PremiumEmpty, StatusBadge, statusTone } from "@/components/premium";
+import { cn } from "@/lib/utils";
 
 const API_BASE = "/api/backend";
 const ACCEPTED_TYPES =
@@ -103,19 +116,6 @@ function isSupportedFile(file: File) {
     lowerName.endsWith(".docx")
   );
 }
-
-const OUTCOME_STYLES: Record<TabularReviewRow["outcome"], string> = {
-  preferred: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  fallback_1: "border-amber-200 bg-amber-50 text-amber-700",
-  fallback_2: "border-orange-200 bg-orange-50 text-orange-700",
-  red_line_breached: "border-red-200 bg-red-50 text-red-700",
-};
-
-const CONFIDENCE_STYLES: Record<TabularReviewRow["confidence"], string> = {
-  high: "bg-emerald-100 text-emerald-700",
-  medium: "bg-sky-100 text-sky-700",
-  low: "bg-slate-100 text-slate-600",
-};
 
 type ColumnKey = "contract" | "counterparty" | "clause" | "outcome" | "confidence" | "applied";
 
@@ -238,8 +238,8 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
         title={`Resize ${label}`}
         aria-label={`Resize ${label}`}
       >
-        <span className="h-4 w-px rounded bg-slate-300 transition-colors group-hover:bg-siemens group-focus:bg-siemens" />
-        <span className="h-4 w-px rounded bg-slate-300 transition-colors group-hover:bg-siemens group-focus:bg-siemens" />
+        <span className="h-4 w-px rounded bg-border transition-colors group-hover:bg-siemens group-focus:bg-siemens" />
+        <span className="h-4 w-px rounded bg-border transition-colors group-hover:bg-siemens group-focus:bg-siemens" />
       </button>
     </th>
   );
@@ -377,12 +377,15 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-gray-50">
-      <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-3">
+    <div className="flex h-screen flex-col bg-background">
+      <header className="legal-hairline shrink-0 border-b bg-card/92 px-6 py-3 backdrop-blur">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold text-slate-900">Tabular Review</h2>
-            <p className="text-sm text-slate-500">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-siemens-dark">
+              Batch contracts
+            </p>
+            <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">Tabular Review</h2>
+            <p className="text-sm text-muted-foreground">
               Compare negotiated contracts against the current playbook.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
@@ -407,7 +410,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                 setSelectedRowId(session?.rows[0]?.row_id ?? null);
                 setDetailOpen(false);
               }}
-              className="h-10 w-[min(360px,calc(100vw-5rem))] min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-siemens"
+              className="h-10 w-[min(360px,calc(100vw-5rem))] min-w-0 rounded-lg border bg-background px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-3 focus:ring-ring/30"
             >
               <option value="">No review session</option>
               {sessions.map((session) => (
@@ -429,34 +432,25 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
               }}
               className="hidden"
             />
-            <button
+            <Button
               type="button"
+              size="icon-lg"
               onClick={() => inputRef.current?.click()}
               disabled={uploadState === "uploading"}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
               title="Upload files"
               aria-label="Upload files"
             >
-              <i
-                className={
-                  uploadState === "uploading" ? "ri-loader-4-line animate-spin" : "ri-add-line"
-                }
-              />
-            </button>
+              {uploadState === "uploading" ? (
+                <i className="ri-loader-4-line animate-spin" />
+              ) : (
+                <PlusIcon />
+              )}
+            </Button>
           </div>
         </div>
 
-        {(error || notice) && (
-          <div
-            className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-              error
-                ? "border-red-200 bg-red-50 text-red-700"
-                : "border-emerald-200 bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            {error ?? notice}
-          </div>
-        )}
+        {error ? <Notice tone="danger" className="mt-3">{error}</Notice> : null}
+        {notice ? <Notice tone="success" className="mt-3">{notice}</Notice> : null}
       </header>
 
       <div
@@ -465,59 +459,77 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
         }`}
       >
         <main
-          className={`min-h-0 min-w-0 overflow-hidden ${
-            detailOpen && selectedRow ? "xl:border-r xl:border-slate-200" : ""
-          }`}
+          className={cn(
+            "min-h-0 min-w-0 overflow-hidden",
+            detailOpen && selectedRow && "xl:border-r"
+          )}
         >
-          <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-6 py-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-card px-6 py-3">
             <div className="grid min-w-[280px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(220px,1fr)_170px_170px]">
               <div className="relative">
-                <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
+                <SearchIcon className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
                   placeholder="Search contract, counterparty, clause, evidence..."
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-10 pr-3 text-sm text-slate-900 outline-none focus:border-siemens"
+                  className="pl-10"
                 />
               </div>
-              <select
+              <Select
                 value={outcomeFilter}
-                onChange={(event) => setOutcomeFilter(event.target.value)}
-                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-siemens"
+                onValueChange={setOutcomeFilter}
               >
-                <option value="all">All outcomes</option>
-                <option value="preferred">Preferred</option>
-                <option value="fallback_1">Fallback 1</option>
-                <option value="fallback_2">Fallback 2</option>
-                <option value="red_line_breached">Red Line</option>
-              </select>
-              <select
+                <SelectTrigger>
+                  <SelectValue placeholder="Outcome" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="all">All outcomes</SelectItem>
+                    <SelectItem value="preferred">Preferred</SelectItem>
+                    <SelectItem value="fallback_1">Fallback 1</SelectItem>
+                    <SelectItem value="fallback_2">Fallback 2</SelectItem>
+                    <SelectItem value="red_line_breached">Red Line</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <Select
                 value={confidenceFilter}
-                onChange={(event) => setConfidenceFilter(event.target.value)}
-                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-siemens"
+                onValueChange={setConfidenceFilter}
               >
-                <option value="all">All confidence</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
+                <SelectTrigger>
+                  <SelectValue placeholder="Confidence" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="all">All confidence</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="low">Low</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             {userRole === "lawyer" ? (
-              <button
+              <Button
                 type="button"
                 onClick={applyInsights}
                 disabled={!activeSession || rows.length === 0 || Boolean(activeSession.applied_at)}
-                className="h-10 max-w-full shrink-0 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="max-w-full shrink-0"
               >
+                <SparklesIcon data-icon="inline-start" />
                 {activeSession?.applied_at ? "Insights Applied" : "Generate Suggestions"}
-              </button>
+              </Button>
             ) : null}
           </div>
 
-          <div className="h-full overflow-auto bg-white">
+          <div className="h-full overflow-auto bg-card">
             {filteredRows.length === 0 ? (
-              <div className="flex h-full items-center justify-center p-8 text-center text-sm text-slate-500">
-                No tabular review rows yet.
+              <div className="flex h-full items-center justify-center p-8">
+                <PremiumEmpty
+                  icon={FileSearchIcon}
+                  title="No tabular review rows yet"
+                  description="Upload negotiated contracts to compare them against the current playbook."
+                />
               </div>
             ) : (
               <table
@@ -532,7 +544,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                   <col style={{ width: columnWidths.confidence }} />
                   <col style={{ width: columnWidths.applied }} />
                 </colgroup>
-                <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <thead className="sticky top-0 z-10 bg-muted text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     {headerCell("contract", "Contract")}
                     {headerCell("counterparty", "Counterparty")}
@@ -542,7 +554,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                     {headerCell("applied", "Applied")}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y">
                   {filteredRows.map((row) => (
                     <tr
                       key={row.row_id}
@@ -550,37 +562,34 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                         setSelectedRowId(row.row_id);
                         setDetailOpen(true);
                       }}
-                      className={`cursor-pointer hover:bg-slate-50 ${
-                        selectedRow?.row_id === row.row_id ? "bg-siemens-pale/50" : ""
-                      }`}
+                      className={cn(
+                        "cursor-pointer hover:bg-muted/60",
+                        selectedRow?.row_id === row.row_id && "bg-accent/70"
+                      )}
                     >
-                      <td className="truncate px-4 py-3 text-slate-700">
+                      <td className="truncate px-4 py-3 text-muted-foreground">
                         {row.file_name}
                       </td>
-                      <td className="truncate px-4 py-3 text-slate-700">
+                      <td className="truncate px-4 py-3 text-muted-foreground">
                         {row.counterparty}
                       </td>
                       <td className="px-4 py-3">
-                        <p className="truncate font-medium text-slate-900">{row.clause_name}</p>
-                        <p className="text-xs text-slate-500">
+                        <p className="truncate font-medium text-foreground">{row.clause_name}</p>
+                        <p className="text-xs text-muted-foreground">
                           v{row.playbook_version} - {row.clause_type}
                         </p>
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={`whitespace-nowrap rounded-full border px-2 py-1 text-xs font-semibold ${OUTCOME_STYLES[row.outcome]}`}
-                        >
+                        <StatusBadge tone={statusTone(row.outcome)}>
                           {formatLabel(row.outcome)}
-                        </span>
+                        </StatusBadge>
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-semibold ${CONFIDENCE_STYLES[row.confidence]}`}
-                        >
+                        <StatusBadge tone={statusTone(row.confidence)}>
                           {formatLabel(row.confidence)}
-                        </span>
+                        </StatusBadge>
                       </td>
-                      <td className="px-4 py-3 text-slate-500">
+                      <td className="px-4 py-3 text-muted-foreground">
                         {row.applied ? "Yes" : "No"}
                       </td>
                     </tr>
@@ -592,34 +601,35 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
         </main>
 
         {detailOpen && selectedRow ? (
-          <aside className="min-h-0 min-w-0 overflow-y-auto bg-slate-50 p-5">
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-4">
+          <aside className="min-h-0 min-w-0 overflow-y-auto bg-background p-5">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-start gap-3 rounded-lg border bg-card p-4 shadow-sm">
                 <div className="min-w-0 flex-1">
-                  <p className="font-mono text-xs text-slate-500">{selectedRow.clause_id}</p>
-                  <h3 className="mt-1 text-lg font-semibold text-slate-900">
+                  <p className="font-mono text-xs text-muted-foreground">{selectedRow.clause_id}</p>
+                  <h3 className="mt-1 text-lg font-semibold text-foreground">
                     {selectedRow.clause_name}
                   </h3>
-                  <p className="mt-1 text-sm text-slate-500">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     {selectedRow.counterparty} - {selectedRow.file_name}
                   </p>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="icon"
                   onClick={() => setDetailOpen(false)}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900"
                   title="Close details"
                   aria-label="Close details"
                 >
-                  <i className="ri-close-line" />
-                </button>
+                  <XIcon />
+                </Button>
               </div>
 
               <DetailBlock title="Contract Evidence" body={selectedRow.evidence || "No evidence"} />
               <DetailBlock title="Rationale" body={selectedRow.rationale || "No rationale"} />
 
-              <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <h4 className="mb-3 text-sm font-semibold text-slate-900">Playbook Context</h4>
+              <div className="rounded-lg border bg-card p-4 shadow-sm">
+                <h4 className="mb-3 text-sm font-semibold text-foreground">Playbook Context</h4>
                 <Field label="Preferred" value={selectedClause?.positions?.preferred} />
                 <Field label="Fallback 1" value={selectedClause?.positions?.fallback_1} />
                 <Field label="Fallback 2" value={selectedClause?.positions?.fallback_2} />
@@ -636,27 +646,27 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
 
 function Metric({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3">
-      <dt className="text-xs font-medium text-slate-500">{label}</dt>
-      <dd className="mt-1 text-xl font-semibold text-slate-900">{value}</dd>
+    <div className="rounded-lg border bg-background px-3 py-3">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold text-foreground">{value}</dd>
     </div>
   );
 }
 
 function DetailBlock({ title, body }: { title: string; body: string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <h4 className="mb-2 text-sm font-semibold text-slate-900">{title}</h4>
-      <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-600">{body}</p>
+    <div className="rounded-lg border bg-card p-4 shadow-sm">
+      <h4 className="mb-2 text-sm font-semibold text-foreground">{title}</h4>
+      <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{body}</p>
     </div>
   );
 }
 
 function Field({ label, value }: { label: string; value?: string }) {
   return (
-    <div className="border-t border-slate-100 py-3 first:border-t-0 first:pt-0">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
-      <dd className="mt-1 text-sm leading-relaxed text-slate-700">{value || "Not set"}</dd>
+    <div className="border-t py-3 first:border-t-0 first:pt-0">
+      <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-sm leading-relaxed text-foreground/80">{value || "Not set"}</dd>
     </div>
   );
 }

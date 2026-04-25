@@ -25,7 +25,7 @@ export default function FormattedText({ text, className = "" }: FormattedTextPro
               {lines
                 .filter((line) => line.trim())
                 .map((line, lIdx) => (
-                  <li key={lIdx} className="text-sm text-slate-800 leading-relaxed">
+                  <li key={lIdx} className="text-sm text-foreground/90 leading-relaxed">
                     <InlineBold text={line.trim().replace(/^[-*]\s+/, "")} />
                   </li>
                 ))}
@@ -41,7 +41,7 @@ export default function FormattedText({ text, className = "" }: FormattedTextPro
               {lines
                 .filter((line) => line.trim())
                 .map((line, lIdx) => (
-                  <li key={lIdx} className="text-sm text-slate-800 leading-relaxed">
+                  <li key={lIdx} className="text-sm text-foreground/90 leading-relaxed">
                     <InlineBold text={line.trim().replace(/^\d+\.\s+/, "")} />
                   </li>
                 ))}
@@ -51,7 +51,7 @@ export default function FormattedText({ text, className = "" }: FormattedTextPro
 
         // Regular paragraph
         return (
-          <p key={pIdx} className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+          <p key={pIdx} className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap">
             <InlineBold text={paragraph} />
           </p>
         );
@@ -66,7 +66,7 @@ function InlineBold({ text }: { text: string }) {
     <>
       {parts.map((part, i) => {
         if (part.startsWith("**") && part.endsWith("**")) {
-          return <strong key={i} className="font-semibold text-slate-900">{part.slice(2, -2)}</strong>;
+          return <strong key={i} className="font-semibold text-foreground">{part.slice(2, -2)}</strong>;
         }
         return <span key={i}>{part}</span>;
       })}

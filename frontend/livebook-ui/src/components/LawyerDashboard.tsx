@@ -1,6 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CheckIcon,
+  Clock3Icon,
+  InboxIcon,
+  MailCheckIcon,
+  RefreshCwIcon,
+  SaveIcon,
+  ShieldAlertIcon,
+  SparklesIcon,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { LegalTextPanel, Notice, PageHeader, PremiumEmpty, StatusBadge, statusTone } from "@/components/premium";
+import { cn } from "@/lib/utils";
 
 const API_BASE = "/api/backend";
 const FORWARDING_ADDRESS = "learn@livebook.ai";
@@ -78,19 +96,6 @@ interface EmailExtractedClause {
   amount?: string;
   escalated?: boolean;
 }
-
-const STATUS_STYLES: Record<string, string> = {
-  ok: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  "review pending": "bg-amber-50 text-amber-700 border-amber-200",
-  "evolve suggestion": "bg-cyan-50 text-cyan-700 border-cyan-200",
-  escalated: "bg-red-50 text-red-700 border-red-200",
-};
-
-const CONFIDENCE_STYLES: Record<string, string> = {
-  high: "bg-emerald-100 text-emerald-700",
-  medium: "bg-sky-100 text-sky-700",
-  low: "bg-amber-100 text-amber-700",
-};
 
 function textFromChange(change: Partial<Clause>) {
   if (change.positions?.preferred) return change.positions.preferred;
@@ -217,7 +222,7 @@ export default function LawyerDashboard() {
     const values = new Set(
       (selectedClause?.negotiation_history ?? [])
         .map((row) => row.jurisdiction)
-        .filter(Boolean)
+        .filter((value): value is string => Boolean(value))
     );
     return Array.from(values);
   }, [selectedClause?.negotiation_history]);
@@ -326,39 +331,46 @@ export default function LawyerDashboard() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-50 text-slate-900">
-      <section className="w-[420px] border-r border-slate-200 bg-white flex flex-col">
-        <header className="px-5 py-4 border-b border-slate-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold">Lawyer Dashboard</h2>
-              <p className="text-sm text-slate-500">Clauses, review, evolve, history</p>
-            </div>
-            <button
-              onClick={refresh}
-              className="w-10 h-10 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-              title="Refresh"
-            >
-              <i className="ri-refresh-line" />
-            </button>
-          </div>
-          {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
-          {notice && <p className="mt-3 text-xs text-emerald-700">{notice}</p>}
-        </header>
-
-        <section className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+    <div className="flex h-screen bg-background text-foreground">
+      <section className="legal-hairline flex w-[430px] flex-col border-r bg-card/92">
+        <header className="border-b px-5 py-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">Email Insights</h3>
-              <p className="mt-1 font-mono text-xs text-slate-500">{FORWARDING_ADDRESS}</p>
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-siemens-dark">
+                Legal control
+              </p>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight">Lawyer Dashboard</h2>
+              <p className="text-sm text-muted-foreground">Clauses, review, evolve, history</p>
             </div>
-            <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold text-slate-600">
-              {emailQueue.length}
-            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={refresh}
+              title="Refresh"
+              aria-label="Refresh"
+            >
+              <RefreshCwIcon />
+            </Button>
           </div>
-          <div className="mt-3 max-h-80 space-y-3 overflow-y-auto pr-1">
+          {error && <Notice tone="danger" className="mt-3">{error}</Notice>}
+          {notice && <Notice tone="success" className="mt-3">{notice}</Notice>}
+        </header>
+
+        <section className="border-b bg-muted/35 px-5 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <InboxIcon className="size-4 text-siemens" />
+                Email Insights
+              </h3>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">{FORWARDING_ADDRESS}</p>
+            </div>
+            <StatusBadge tone={emailQueue.length > 0 ? "warning" : "neutral"}>{emailQueue.length}</StatusBadge>
+          </div>
+          <div className="mt-3 flex max-h-80 flex-col gap-3 overflow-y-auto pr-1">
             {emailQueue.length === 0 ? (
-              <p className="text-xs text-slate-500">No pending email insights.</p>
+              <p className="text-xs text-muted-foreground">No pending email insights.</p>
             ) : (
               emailQueue.map((entry) => (
                 <EmailInsightCard
@@ -381,26 +393,23 @@ export default function LawyerDashboard() {
               <button
                 key={clause.clause_id}
                 onClick={() => loadClause(clause.clause_id)}
-                className={`w-full text-left px-5 py-4 border-b border-slate-100 hover:bg-slate-50 ${
-                  selectedId === clause.clause_id ? "bg-siemens-pale/50" : ""
-                }`}
+                className={cn(
+                  "w-full border-b px-5 py-4 text-left transition-colors hover:bg-muted/60",
+                  selectedId === clause.clause_id && "bg-accent/70"
+                )}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold">{clause.name}</p>
-                    <p className="text-xs text-slate-500 mt-1">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{clause.name}</p>
+                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
                       {clause.positions?.preferred ?? "No preferred position"}
                     </p>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-semibold ${
-                      STATUS_STYLES[status]
-                    }`}
-                  >
+                  <StatusBadge tone={statusTone(status)} className="shrink-0">
                     {formatLabel(status)}
-                  </span>
+                  </StatusBadge>
                 </div>
-                <p className="mt-2 text-xs text-slate-500">
+                <p className="mt-2 text-xs text-muted-foreground">
                   Last counterparty: {lastHistory?.counterparty ?? "None"}
                 </p>
               </button>
@@ -409,44 +418,50 @@ export default function LawyerDashboard() {
         </div>
       </section>
 
-      <section className="flex-1 overflow-y-auto">
+      <section className="min-w-0 flex-1 overflow-y-auto">
         {!selectedClause ? (
-          <div className="flex h-full items-center justify-center text-slate-500">
-            Select a clause to review source, edits, history, and negotiations.
+          <div className="flex h-full items-center justify-center p-8">
+            <PremiumEmpty
+              icon={ShieldAlertIcon}
+              title="Select a clause"
+              description="Review source text, structured positions, negotiation history, and version records."
+              className="max-w-xl"
+            />
           </div>
         ) : (
-          <div className="mx-auto max-w-6xl space-y-5 p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-mono text-slate-500">{selectedClause.clause_id}</p>
-                <h1 className="text-2xl font-semibold">{selectedClause.name}</h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  v{selectedClause.meta?.version ?? 1} ·{" "}
-                  {formatLabel(selectedClause.meta?.review_status ?? "pending")}
-                </p>
-              </div>
-              <button
-                onClick={approveClause}
-                className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white hover:bg-siemens-dark"
-              >
-                <i className="ri-check-line mr-2" />
-                Approve
-              </button>
-            </div>
+          <div>
+            <PageHeader
+              eyebrow={selectedClause.clause_id}
+              title={selectedClause.name}
+              description={`Version ${selectedClause.meta?.version ?? 1} · ${formatLabel(selectedClause.meta?.review_status ?? "pending")}`}
+              actions={
+                <Button type="button" onClick={approveClause}>
+                  <CheckIcon data-icon="inline-start" />
+                  Approve
+                </Button>
+              }
+            />
+
+            <div className="mx-auto flex max-w-6xl flex-col gap-5 p-6">
 
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1fr_360px]">
               <div className="space-y-5">
-                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                <section className="rounded-lg border bg-card p-5 shadow-sm">
                   <div className="flex items-center justify-between">
                     <h3 className="font-semibold">Structured Data</h3>
                     <div className="flex gap-2">
-                      <button
+                      <Button
+                        type="button"
+                        size="sm"
                         onClick={saveDraft}
-                        className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white"
                       >
+                        <SaveIcon data-icon="inline-start" />
                         Save
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() =>
                           setEditDraft({
                             name: selectedClause.name ?? "",
@@ -461,24 +476,23 @@ export default function LawyerDashboard() {
                             keywords: selectedClause.keywords ?? [],
                           })
                         }
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   </div>
                   <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <label className="text-xs font-semibold text-slate-500">
+                    <label className="text-xs font-semibold text-muted-foreground">
                       Name
-                      <input
+                      <Input
                         value={editDraft.name ?? ""}
                         onChange={(event) => updateDraftField("name", event.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        className="mt-1 font-normal"
                       />
                     </label>
-                    <label className="text-xs font-semibold text-slate-500">
+                    <label className="text-xs font-semibold text-muted-foreground">
                       Keywords
-                      <input
+                      <Input
                         value={(editDraft.keywords ?? []).join(", ")}
                         onChange={(event) =>
                           updateDraftField(
@@ -486,41 +500,39 @@ export default function LawyerDashboard() {
                             event.target.value.split(",").map((item) => item.trim()).filter(Boolean)
                           )
                         }
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        className="mt-1 font-normal"
                       />
                     </label>
                     {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
-                      <label key={field} className="text-xs font-semibold text-slate-500">
+                      <label key={field} className="text-xs font-semibold text-muted-foreground">
                         {formatLabel(field)}
-                        <textarea
+                        <Textarea
                           value={editDraft.positions?.[field] ?? ""}
                           onChange={(event) => updatePositionField(field, event.target.value)}
-                          className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                          className="mt-1 h-24 font-normal"
                         />
                       </label>
                     ))}
-                    <label className="text-xs font-semibold text-slate-500">
+                    <label className="text-xs font-semibold text-muted-foreground">
                       Red line
-                      <textarea
+                      <Textarea
                         value={editDraft.red_line ?? ""}
                         onChange={(event) => updateDraftField("red_line", event.target.value)}
-                        className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        className="mt-1 h-24 font-normal"
                       />
                     </label>
-                    <label className="text-xs font-semibold text-slate-500">
+                    <label className="text-xs font-semibold text-muted-foreground">
                       Escalation trigger
-                      <textarea
+                      <Textarea
                         value={editDraft.escalation_trigger ?? ""}
                         onChange={(event) => updateDraftField("escalation_trigger", event.target.value)}
-                        className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        className="mt-1 h-24 font-normal"
                       />
                     </label>
-                    <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                      <input
-                        type="checkbox"
+                    <label className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <Checkbox
                         checked={Boolean(editDraft.always_escalate)}
-                        onChange={(event) => updateDraftField("always_escalate", event.target.checked)}
-                        className="h-4 w-4"
+                        onCheckedChange={(checked) => updateDraftField("always_escalate", Boolean(checked))}
                       />
                       Always escalate
                     </label>
@@ -528,78 +540,101 @@ export default function LawyerDashboard() {
                 </section>
 
                 {selectedSuggestion && (
-                  <section className="rounded-lg border border-cyan-200 bg-cyan-50 p-5">
+                  <section className="rounded-lg border border-sky-200 bg-sky-50 p-5">
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <h3 className="font-semibold text-cyan-950">Evolve Suggestion</h3>
-                        <p className="mt-1 text-sm text-cyan-900">
+                        <h3 className="flex items-center gap-2 font-semibold text-sky-950">
+                          <SparklesIcon className="size-4" />
+                          Evolve Suggestion
+                        </h3>
+                        <p className="mt-1 text-sm text-sky-900">
                           {selectedSuggestion.pattern_description}
                         </p>
-                        <textarea
+                        <Textarea
                           value={evolveDraft}
                           onChange={(event) => setEvolveDraft(event.target.value)}
-                          className="mt-3 h-24 w-full rounded-lg border border-cyan-200 bg-white/80 p-3 text-sm outline-none focus:border-cyan-700"
+                          className="mt-3 h-24 border-sky-200 bg-card/90"
                         />
-                        <p className="mt-2 text-xs text-cyan-800">
+                        <p className="mt-2 text-xs text-sky-800">
                           Evidence: {selectedSuggestion.supporting_contracts.join(", ") || "none"} ·{" "}
                           {selectedSuggestion.confidence}
                         </p>
                       </div>
                       <div className="flex shrink-0 gap-2">
-                        <button
+                        <Button
+                          type="button"
+                          size="sm"
                           onClick={() => approveEvolve(selectedSuggestion)}
-                          className="rounded-lg bg-cyan-700 px-3 py-2 text-xs font-semibold text-white"
                         >
                           Approve
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           onClick={() => rejectEvolve(selectedSuggestion.id)}
-                          className="rounded-lg border border-cyan-300 px-3 py-2 text-xs font-semibold text-cyan-800"
                         >
                           Reject
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   </section>
                 )}
 
-                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                <section className="rounded-lg border bg-card p-5 shadow-sm">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="font-semibold">Negotiation History</h3>
                     <div className="flex gap-2">
-                      <select
+                      <Select
                         value={jurisdictionFilter}
-                        onChange={(event) => setJurisdictionFilter(event.target.value)}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                        onValueChange={setJurisdictionFilter}
                       >
-                        <option value="all">All jurisdictions</option>
-                        {jurisdictions.map((value) => (
-                          <option key={value} value={value}>
-                            {value}
-                          </option>
-                        ))}
-                      </select>
-                      <select
+                        <SelectTrigger className="h-8 w-[180px] text-xs">
+                          <SelectValue placeholder="Jurisdiction" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="all">All jurisdictions</SelectItem>
+                            {jurisdictions.map((value) => (
+                              <SelectItem key={value} value={value}>
+                                {value}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <Select
                         value={outcomeFilter}
-                        onChange={(event) => setOutcomeFilter(event.target.value)}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                        onValueChange={setOutcomeFilter}
                       >
-                        <option value="all">All outcomes</option>
-                        <option value="preferred">Preferred</option>
-                        <option value="fallback_1">Fallback 1</option>
-                        <option value="fallback_2">Fallback 2</option>
-                        <option value="red_line_breached">Red Line Breached</option>
-                      </select>
+                        <SelectTrigger className="h-8 w-[180px] text-xs">
+                          <SelectValue placeholder="Outcome" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="all">All outcomes</SelectItem>
+                            <SelectItem value="preferred">Preferred</SelectItem>
+                            <SelectItem value="fallback_1">Fallback 1</SelectItem>
+                            <SelectItem value="fallback_2">Fallback 2</SelectItem>
+                            <SelectItem value="red_line_breached">Red Line Breached</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                   {filteredNegotiations.length === 0 ? (
-                    <p className="mt-4 text-sm text-slate-500">No negotiation history yet</p>
+                    <PremiumEmpty
+                      icon={Clock3Icon}
+                      title="No negotiation history yet"
+                      description="Approved email or tabular insights will appear here."
+                      className="mt-4 min-h-44"
+                    />
                   ) : (
-                    <div className="mt-4 divide-y divide-slate-100">
+                    <div className="mt-4 divide-y">
                       {filteredNegotiations.map((row, index) => (
                         <div key={`${row.contract_id}-${index}`} className="py-3 text-sm">
                           <p className="font-semibold">{row.contract_id ?? "Contract"}</p>
-                          <p className="text-slate-600">
+                          <p className="text-muted-foreground">
                             {row.counterparty ?? "Unknown"} ·{" "}
                             {row.jurisdiction ?? "Not Available"} ·{" "}
                             {formatLabel(row.outcome ?? "not available")} ·{" "}
@@ -613,33 +648,36 @@ export default function LawyerDashboard() {
               </div>
 
               <aside className="space-y-5">
-                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                <section className="rounded-lg border bg-card p-5 shadow-sm">
                   <h3 className="font-semibold">Raw Source</h3>
-                  <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+                  <LegalTextPanel className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap">
                     {selectedClause.raw_source_segment || "No source text available"}
-                  </p>
+                  </LegalTextPanel>
                 </section>
 
-                <section className="rounded-lg border border-slate-200 bg-white p-5">
+                <section className="rounded-lg border bg-card p-5 shadow-sm">
                   <h3 className="font-semibold">Version History</h3>
                   {(selectedClause.history ?? []).length === 0 ? (
-                    <p className="mt-3 text-sm text-slate-500">No versions yet</p>
+                    <p className="mt-3 text-sm text-muted-foreground">No versions yet</p>
                   ) : (
-                    <div className="mt-3 space-y-3">
+                    <div className="mt-3 flex flex-col gap-3">
                       {(selectedClause.history ?? []).map((entry) => (
-                        <div key={`${entry.version}-${entry.timestamp}`} className="rounded-lg border border-slate-100 p-3">
+                        <div key={`${entry.version}-${entry.timestamp}`} className="rounded-lg border bg-muted/35 p-3">
                           <p className="text-sm font-semibold">
                             v{entry.version} · {entry.action}
                           </p>
-                          <p className="text-xs text-slate-500">
+                          <p className="text-xs text-muted-foreground">
                             {entry.approved_by} · {new Date(entry.timestamp).toLocaleString()}
                           </p>
-                          <button
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
                             onClick={() => restoreVersion(entry.version)}
-                            className="mt-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                            className="mt-2"
                           >
                             Restore
-                          </button>
+                          </Button>
                         </div>
                       ))}
                     </div>
@@ -647,6 +685,7 @@ export default function LawyerDashboard() {
                 </section>
               </aside>
             </div>
+          </div>
           </div>
         )}
       </section>
@@ -669,48 +708,40 @@ function EmailInsightCard({
   const counterparty = entry.extracted?.counterparty || "Unknown counterparty";
 
   return (
-    <article className="rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-sm">
+    <article className="rounded-lg border bg-card p-3 text-xs shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-slate-900">{counterparty}</p>
-          <p className="mt-1 truncate text-slate-500">{entry.subject || entry.id}</p>
+          <p className="truncate text-sm font-semibold text-foreground">{counterparty}</p>
+          <p className="mt-1 truncate text-muted-foreground">{entry.subject || entry.id}</p>
         </div>
         {entry.low_confidence ? (
-          <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 font-semibold text-amber-700">
-            Low
-          </span>
+          <StatusBadge tone="warning" className="shrink-0">Low</StatusBadge>
         ) : null}
       </div>
 
-      <div className="mt-3 space-y-2">
+      <div className="mt-3 flex flex-col gap-2">
         {clauses.length === 0 ? (
-          <p className="rounded-md bg-slate-50 p-2 text-slate-500">No clause match found.</p>
+          <p className="rounded-md bg-muted p-2 text-muted-foreground">No clause match found.</p>
         ) : (
           clauses.map((clause, index) => (
-            <div key={`${entry.id}-${clause.clause_id}-${index}`} className="rounded-md bg-slate-50 p-2">
+            <div key={`${entry.id}-${clause.clause_id}-${index}`} className="rounded-md border bg-muted/45 p-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono font-semibold text-slate-700">{clause.clause_id}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-semibold ${
-                    CONFIDENCE_STYLES[clause.confidence ?? "low"]
-                  }`}
-                >
+                <span className="font-mono font-semibold text-foreground">{clause.clause_id}</span>
+                <StatusBadge tone={statusTone(clause.confidence ?? "low")}>
                   {formatLabel(clause.confidence ?? "low")}
-                </span>
-                <span className="rounded-full bg-white px-2 py-0.5 font-semibold text-slate-600">
+                </StatusBadge>
+                <StatusBadge tone={statusTone(clause.outcome)}>
                   {formatLabel(clause.outcome)}
-                </span>
+                </StatusBadge>
                 {clause.escalated ? (
-                  <span className="rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">
-                    Escalated
-                  </span>
+                  <StatusBadge tone="danger">Escalated</StatusBadge>
                 ) : null}
               </div>
               {clause.evidence ? (
-                <p className="mt-2 line-clamp-3 text-slate-600">{clause.evidence}</p>
+                <p className="mt-2 line-clamp-3 text-muted-foreground">{clause.evidence}</p>
               ) : null}
               {clause.rationale ? (
-                <p className="mt-1 line-clamp-2 text-slate-500">{clause.rationale}</p>
+                <p className="mt-1 line-clamp-2 text-muted-foreground">{clause.rationale}</p>
               ) : null}
             </div>
           ))
@@ -718,20 +749,26 @@ function EmailInsightCard({
       </div>
 
       <div className="mt-3 flex gap-2">
-        <button
+        <Button
+          type="button"
+          size="sm"
           onClick={onApprove}
           disabled={busy || clauses.length === 0}
-          className="flex-1 rounded-lg bg-slate-900 px-3 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex-1"
         >
+          <MailCheckIcon data-icon="inline-start" />
           {busy ? "Working" : "Approve"}
-        </button>
-        <button
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
           onClick={onReject}
           disabled={busy}
-          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex-1"
         >
           Reject
-        </button>
+        </Button>
       </div>
     </article>
   );

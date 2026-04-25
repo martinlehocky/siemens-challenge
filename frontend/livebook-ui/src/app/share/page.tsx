@@ -26,15 +26,15 @@ export default function SharePage() {
   const answer = useMemo(() => readSharedAnswer(), []);
 
   return (
-    <main className="min-h-screen bg-slate-50 p-6 text-slate-900">
-      <section className="mx-auto max-w-3xl rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="min-h-screen bg-muted/40 p-6 text-foreground">
+      <section className="mx-auto max-w-3xl rounded-lg border border-border bg-card p-6 shadow-sm">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-siemens-pale text-siemens">
             <i className="ri-share-line text-xl" />
           </div>
           <div>
             <h1 className="text-xl font-semibold">Shared Livebook Answer</h1>
-            <p className="text-sm text-slate-500">Static answer snapshot, no re-query.</p>
+            <p className="text-sm text-muted-foreground">Static answer snapshot, no re-query.</p>
           </div>
         </div>
 
@@ -50,12 +50,12 @@ export default function SharePage() {
                 Escalation required
               </div>
             )}
-            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
               {answer.answer}
             </p>
             <div className="flex flex-wrap gap-2">
               {answer.clause_ref && (
-                <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
+                <span className="rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-semibold text-muted-foreground">
                   {answer.clause_ref}
                 </span>
               )}

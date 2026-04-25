@@ -1,6 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ClipboardListIcon,
+  XIcon,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { LegalTextPanel, MetricTile, Notice, PremiumEmpty, StatusBadge, statusTone } from "@/components/premium";
+import { cn } from "@/lib/utils";
 
 const API_BASE = "/api/backend";
 
@@ -429,12 +443,15 @@ export default function ReviewPage() {
   }
 
   return (
-    <main className="flex h-full flex-col overflow-hidden bg-slate-50 p-6 text-slate-900">
+    <main className="flex h-full flex-col overflow-hidden bg-background p-6 text-foreground">
       <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold">Review Queue</h1>
-            <p className="text-sm text-slate-500">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-siemens-dark">
+              Human-in-the-loop
+            </p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">Review Queue</h1>
+            <p className="text-sm text-muted-foreground">
               {items.length === 0
                 ? "No open review items"
                 : `${dashboardStats.total} items need attention`}
@@ -442,46 +459,45 @@ export default function ReviewPage() {
           </div>
           {detailOpen && activeItem && (
             <div className="flex items-center gap-2">
-              <button
+              <Button
+                type="button"
+                variant="outline"
                 onClick={() => setDetailOpen(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
               >
-                <i className="ri-arrow-left-line mr-1" />
+                <ArrowLeftIcon data-icon="inline-start" />
                 Back to queue
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
                 onClick={goPrev}
                 disabled={boundedActiveIndex === 0 || items.length === 0}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
               >
                 Previous
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
                 onClick={goNext}
                 disabled={boundedActiveIndex >= items.length - 1}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
               >
                 Next
-                <i className="ri-arrow-right-line ml-1" />
-              </button>
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
             </div>
           )}
         </header>
 
-        {error && (
-          <p className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
+        {error && <Notice tone="danger" className="mb-4">{error}</Notice>}
 
         {isLoading && items.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
-            Loading review queue...
-          </div>
+          <Notice tone="neutral">Loading review queue...</Notice>
         ) : items.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
-            No clauses or escalations are available for review.
-          </div>
+          <PremiumEmpty
+            icon={ClipboardListIcon}
+            title="No review items"
+            description="No clauses or escalations are available for review."
+          />
         ) : !detailOpen || !activeItem ? (
           <AttentionDashboard
             items={items}
@@ -492,25 +508,25 @@ export default function ReviewPage() {
         ) : (
           <section
             key={activeItem.id}
-            className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
+            className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border bg-card p-5 shadow-sm`}
           >
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-4">
               <div>
-                <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
+                <p className="font-mono text-xs text-muted-foreground">{activeItem.id}</p>
                 <h2 className="text-xl font-semibold">{activeItem.title}</h2>
-                <p className="mt-1 text-sm text-slate-500">{activeItem.reason}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{activeItem.reason}</p>
               </div>
-              <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-3">
+              <dl className="grid grid-cols-1 gap-2 text-xs text-muted-foreground sm:grid-cols-3">
                 <div>
-                  <dt className="font-semibold text-slate-700">Created</dt>
+                  <dt className="font-semibold text-foreground">Created</dt>
                   <dd>{formatDate(activeItem.createdAt)}</dd>
                 </div>
                 <div>
-                  <dt className="font-semibold text-slate-700">By</dt>
+                  <dt className="font-semibold text-foreground">By</dt>
                   <dd>{activeItem.createdBy}</dd>
                 </div>
                 <div>
-                  <dt className="font-semibold text-slate-700">Source</dt>
+                  <dt className="font-semibold text-foreground">Source</dt>
                   <dd>{activeItem.sourceLabel || activeItem.createdFrom}</dd>
                 </div>
               </dl>
@@ -566,19 +582,16 @@ function AttentionDashboard({
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="flex min-h-0 flex-1 flex-col rounded-lg border bg-card p-4 shadow-sm">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {cards.map((card) => (
-          <div key={card.label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <div className="text-2xl font-semibold text-slate-900">{card.value}</div>
-            <div className="text-xs font-semibold text-slate-500">{card.label}</div>
-          </div>
+          <MetricTile key={card.label} label={card.label} value={card.value} />
         ))}
       </div>
 
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-100">
+      <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-lg border">
         <table className="w-full min-w-[920px] border-collapse text-left text-sm">
-          <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-500">
+          <thead className="sticky top-0 bg-muted text-xs font-semibold text-muted-foreground">
             <tr>
               <th className="px-3 py-2">Item</th>
               <th className="px-3 py-2">Playbook</th>
@@ -594,11 +607,10 @@ function AttentionDashboard({
               <tr
                 key={item.id}
                 onClick={() => onSelect(index)}
-                className={`cursor-pointer border-t border-slate-100 transition-colors ${
-                  index === activeIndex
-                    ? "bg-siemens-pale/70 text-siemens-dark"
-                    : "hover:bg-slate-50"
-                }`}
+                className={cn(
+                  "cursor-pointer border-t transition-colors hover:bg-muted/60",
+                  index === activeIndex && "bg-accent/70 text-accent-foreground"
+                )}
               >
                 <td className="max-w-[220px] truncate px-3 py-2 font-semibold">{item.title}</td>
                 <td className="max-w-[180px] truncate px-3 py-2">{item.playbookName}</td>
@@ -606,7 +618,9 @@ function AttentionDashboard({
                 <td className="max-w-[220px] truncate px-3 py-2">{item.sourceLabel}</td>
                 <td className="max-w-[140px] truncate px-3 py-2">{item.createdBy}</td>
                 <td className="whitespace-nowrap px-3 py-2">{formatDate(item.createdAt)}</td>
-                <td className="max-w-[160px] truncate px-3 py-2">{item.reason}</td>
+                <td className="max-w-[160px] px-3 py-2">
+                  <StatusBadge tone={statusTone(item.reason)}>{item.reason}</StatusBadge>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -627,40 +641,38 @@ function EscalationReview({
 }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
-      <div className="space-y-4">
-        <section className="rounded-lg border border-red-100 bg-red-50 p-4">
+      <div className="flex flex-col gap-4">
+        <section className="rounded-lg border border-red-200 bg-red-50 p-4">
           <h3 className="font-semibold text-red-900">Escalation Request</h3>
           <p className="mt-2 text-sm text-red-900">{escalation.escalation_reason || "No reason entered"}</p>
-          <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700">
+          <p className="mt-3 rounded-lg bg-card p-3 text-sm text-foreground">
             {escalation.question}
           </p>
         </section>
-        <section className="rounded-lg border border-slate-200 bg-white p-4">
+        <section className="rounded-lg border bg-card p-4">
           <h3 className="font-semibold">Answer Context</h3>
-          <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">
+          <LegalTextPanel className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm">
             {escalation.answer}
-          </p>
-          <p className="mt-3 rounded-lg bg-siemens-pale px-3 py-2 text-sm font-semibold text-siemens-dark">
-            {escalation.next_action}
-          </p>
+          </LegalTextPanel>
+          <Notice tone="accent" className="mt-3">{escalation.next_action}</Notice>
         </section>
       </div>
-      <aside className="space-y-4">
-        <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+      <aside className="flex flex-col gap-4">
+        <section className="rounded-lg border bg-card p-4 text-sm">
           <h3 className="font-semibold">Routing</h3>
-          <dl className="mt-3 space-y-2 text-slate-600">
+          <dl className="mt-3 flex flex-col gap-2 text-muted-foreground">
             <div>
-              <dt className="text-xs font-semibold text-slate-500">Lawyer</dt>
+              <dt className="text-xs font-semibold text-foreground">Lawyer</dt>
               <dd>{escalation.lawyer.display_name || escalation.lawyer.email}</dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold text-slate-500">Notification</dt>
+              <dt className="text-xs font-semibold text-foreground">Notification</dt>
               <dd>{escalation.notification?.status ?? "queued"}</dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold text-slate-500">Clauses</dt>
+              <dt className="text-xs font-semibold text-foreground">Clauses</dt>
               <dd>
-                <ul className="space-y-1">
+                <ul className="flex flex-col gap-1">
                   {escalationClauseLabels(escalation.clause_ref).map((label) => (
                     <li key={label}>{label}</li>
                   ))}
@@ -668,24 +680,27 @@ function EscalationReview({
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold text-slate-500">Position</dt>
+              <dt className="text-xs font-semibold text-foreground">Position</dt>
               <dd>{escalation.position_used}</dd>
             </div>
           </dl>
         </section>
         <div className="grid grid-cols-2 gap-2">
-          <button
+          <Button
+            type="button"
+            variant="outline"
             onClick={onDecline}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700"
           >
+            <XIcon data-icon="inline-start" />
             Decline
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
             onClick={onApprove}
-            className="rounded-lg bg-siemens px-4 py-3 text-sm font-semibold text-white"
           >
+            <CheckIcon data-icon="inline-start" />
             Approve
-          </button>
+          </Button>
         </div>
       </aside>
     </div>
@@ -710,24 +725,24 @@ function ClauseReview({
 }) {
   return (
     <>
-      <div className="mb-4 text-xs font-semibold text-slate-500">
+      <div className="mb-4 text-xs font-semibold text-muted-foreground">
         Version {clause.meta?.version ?? 1}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <label className="text-xs font-semibold text-slate-500">
+        <label className="text-xs font-semibold text-muted-foreground">
           Name
-          <input
+          <Input
             value={draft.name ?? ""}
             onChange={(event) =>
               updateDraft(clause.clause_id, (current) => ({ ...current, name: event.target.value }))
             }
-            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+            className="mt-1 font-normal"
           />
         </label>
-        <label className="text-xs font-semibold text-slate-500">
+        <label className="text-xs font-semibold text-muted-foreground">
           Keywords
-          <input
+          <Input
             value={(draft.keywords ?? []).join(", ")}
             onChange={(event) =>
               updateDraft(clause.clause_id, (current) => ({
@@ -735,13 +750,13 @@ function ClauseReview({
                 keywords: event.target.value.split(",").map((item) => item.trim()).filter(Boolean),
               }))
             }
-            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+            className="mt-1 font-normal"
           />
         </label>
         {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
-          <label key={field} className="text-xs font-semibold text-slate-500">
+          <label key={field} className="text-xs font-semibold text-muted-foreground">
             {formatLabel(field)}
-            <textarea
+            <Textarea
               value={draft.positions?.[field] ?? ""}
               onChange={(event) =>
                 updateDraft(clause.clause_id, (current) => ({
@@ -754,23 +769,23 @@ function ClauseReview({
                   },
                 }))
               }
-              className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+              className="mt-1 h-24 font-normal"
             />
           </label>
         ))}
-        <label className="text-xs font-semibold text-slate-500">
+        <label className="text-xs font-semibold text-muted-foreground">
           Red line
-          <textarea
+          <Textarea
             value={draft.red_line ?? ""}
             onChange={(event) =>
               updateDraft(clause.clause_id, (current) => ({ ...current, red_line: event.target.value }))
             }
-            className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+            className="mt-1 h-24 font-normal"
           />
         </label>
-        <label className="text-xs font-semibold text-slate-500">
+        <label className="text-xs font-semibold text-muted-foreground">
           Escalation trigger
-          <textarea
+          <Textarea
             value={draft.escalation_trigger ?? ""}
             onChange={(event) =>
               updateDraft(clause.clause_id, (current) => ({
@@ -778,37 +793,38 @@ function ClauseReview({
                 escalation_trigger: event.target.value,
               }))
             }
-            className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+            className="mt-1 h-24 font-normal"
           />
         </label>
-        <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <input
-            type="checkbox"
+        <label className="flex items-center gap-2 text-sm font-semibold text-foreground">
+          <Checkbox
             checked={Boolean(draft.always_escalate)}
-            onChange={(event) =>
+            onCheckedChange={(checked) =>
               updateDraft(clause.clause_id, (current) => ({
                 ...current,
-                always_escalate: event.target.checked,
+                always_escalate: Boolean(checked),
               }))
             }
-            className="h-4 w-4"
           />
           Always escalate
         </label>
       </div>
       <div className="mt-5 flex justify-end gap-2">
-        <button
+        <Button
+          type="button"
+          variant="outline"
           onClick={onDecline}
-          className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
         >
+          <XIcon data-icon="inline-start" />
           Decline
-        </button>
-        <button
+        </Button>
+        <Button
+          type="button"
           onClick={onApprove}
-          className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white"
         >
+          <CheckIcon data-icon="inline-start" />
           Approve
-        </button>
+        </Button>
       </div>
     </>
   );

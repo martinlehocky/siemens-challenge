@@ -143,6 +143,66 @@ function formatLabel(value: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function extractRuleNumberParts(value?: string): number[] | null {
+  const match = value?.match(/\d+(?:[._-]\d+)*/);
+  if (!match) return null;
+
+  const parts = match[0]
+    .split(/[._-]/)
+    .map((part) => Number.parseInt(part, 10))
+    .filter((part) => Number.isFinite(part));
+
+  return parts.length > 0 ? parts : null;
+}
+
+function clauseRuleNumberParts(clause: Clause): number[] | null {
+  const clauseIdSuffix = clause.clause_id.split(/[:/]/).at(-1);
+  const candidates = [
+    clause.original_clause_id,
+    clauseIdSuffix,
+    clause.clause_id,
+    clause.name,
+    clause.clause_type,
+  ];
+
+  for (const candidate of candidates) {
+    const parts = extractRuleNumberParts(candidate);
+    if (parts) return parts;
+  }
+
+  return null;
+}
+
+function compareNumberParts(a: number[], b: number[]) {
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    const aPart = a[index] ?? 0;
+    const bPart = b[index] ?? 0;
+    if (aPart !== bPart) return aPart - bPart;
+  }
+  return 0;
+}
+
+function compareClausesByRuleNumber(a: Clause, b: Clause) {
+  const aParts = clauseRuleNumberParts(a);
+  const bParts = clauseRuleNumberParts(b);
+
+  if (aParts && bParts) {
+    const numberOrder = compareNumberParts(aParts, bParts);
+    if (numberOrder !== 0) return numberOrder;
+  } else if (aParts) {
+    return -1;
+  } else if (bParts) {
+    return 1;
+  }
+
+  return (
+    (a.playbook_name ?? "").localeCompare(b.playbook_name ?? "") ||
+    (a.name ?? "").localeCompare(b.name ?? "") ||
+    a.clause_id.localeCompare(b.clause_id)
+  );
+}
+
 export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) {
   const { clearPlaybookClauseSelection, selectedPlaybookClauseRef, userRole } = useAuth();
   const [clauses, setClauses] = useState<Clause[]>([]);
@@ -280,7 +340,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
         matchesParty &&
         matchesClauseType
       );
-    });
+    }).sort(compareClausesByRuleNumber);
   }, [
     activeClauseType,
     activeLawType,
@@ -334,22 +394,22 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
   }
 
   return (
-    <div className="flex h-screen flex-col bg-gray-50">
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
+    <div className="flex h-screen flex-col bg-background">
+      <header className="flex shrink-0 items-center justify-between border-b border-border bg-card px-6 py-4">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Playbook Rules</h2>
-          <p className="text-sm text-slate-500">
+          <h2 className="text-lg font-semibold text-foreground">Playbook Rules</h2>
+          <p className="text-sm text-muted-foreground">
             {readOnly
               ? "Switch opposite-party playbooks, filter clauses, and view approved fields"
               : "Switch opposite-party playbooks, filter clauses, and update fields"}
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-muted-foreground">
             {filteredClauses.length} of {clauses.length} clauses
           </span>
           {readOnly && (
-            <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600">
+            <span className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-muted-foreground">
               Read-only
             </span>
           )}
@@ -364,22 +424,22 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
         </div>
       </header>
 
-      <div className="shrink-0 space-y-3 border-b border-slate-200 bg-white px-6 py-3">
+      <div className="shrink-0 space-y-3 border-b border-border bg-card px-6 py-3">
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(220px,1fr)_240px_220px_220px_220px]">
           <div className="relative">
-            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/70" />
             <input
               type="text"
               value={searchTerm}
               onChange={(event) => setSearchTerm(event.target.value)}
               placeholder="Search clauses, positions, red lines, keywords..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 outline-none transition-all focus:border-siemens focus:ring-2 focus:ring-siemens/20"
+              className="w-full rounded-lg border border-border bg-muted/40 py-2 pl-10 pr-4 text-sm text-foreground outline-none transition-all focus:border-siemens focus:ring-2 focus:ring-siemens/20"
             />
           </div>
           <select
             value={activePlaybookId}
             onChange={(event) => setActivePlaybookId(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+            className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground/80 outline-none focus:border-siemens"
           >
             <option value="all">All playbooks</option>
             {playbooks.map((playbook) => (
@@ -391,7 +451,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
           <select
             value={activeLawType}
             onChange={(event) => setActiveLawType(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+            className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground/80 outline-none focus:border-siemens"
           >
             <option value="all">All Siemens law domains</option>
             {lawTypes.map((type) => (
@@ -403,7 +463,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
           <select
             value={activePartyName}
             onChange={(event) => setActivePartyName(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+            className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground/80 outline-none focus:border-siemens"
           >
             <option value="all">All opposite parties</option>
             {partyNames.map((name) => (
@@ -415,7 +475,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
           <select
             value={activeClauseType}
             onChange={(event) => setActiveClauseType(event.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+            className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground/80 outline-none focus:border-siemens"
           >
             <option value="all">All clause types</option>
             {clauseTypes.map((type) => (
@@ -433,36 +493,36 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
       </div>
 
       <main className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[minmax(360px,480px)_1fr]">
-        <section className="min-h-0 overflow-y-auto border-r border-slate-200 bg-white">
+        <section className="min-h-0 overflow-y-auto border-r border-border bg-card">
           {isLoading && clauses.length === 0 ? (
-            <div className="p-6 text-sm text-slate-500">Loading playbooks...</div>
+            <div className="p-6 text-sm text-muted-foreground">Loading playbooks...</div>
           ) : filteredClauses.length === 0 ? (
-            <div className="flex h-full items-center justify-center p-8 text-center text-sm text-slate-500">
+            <div className="flex h-full items-center justify-center p-8 text-center text-sm text-muted-foreground">
               No clauses match the current filters.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-border">
               {filteredClauses.map((clause) => (
                 <button
                   key={clause.clause_id}
                   type="button"
                   onClick={() => loadClause(clause.clause_id)}
-                  className={`w-full px-5 py-4 text-left transition-colors hover:bg-slate-50 ${
+                  className={`w-full px-5 py-4 text-left transition-colors hover:bg-muted/40 ${
                     selectedId === clause.clause_id ? "bg-siemens-pale/60" : ""
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-semibold text-slate-900">{clause.name}</p>
-                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+                      <p className="text-sm font-semibold text-foreground">{clause.name}</p>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                         {clause.positions?.preferred ?? "No preferred position"}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
                       {clause.clause_type ?? "General"}
                     </span>
                   </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
                     <span className="font-mono">{clause.original_clause_id ?? clause.clause_id}</span>
                     <span>{clause.playbook_name ?? "Default Playbook"}</span>
                     <span>{clause.law_type ?? "General Commercial"}</span>
@@ -476,23 +536,23 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
 
         <section className="min-h-0 overflow-y-auto p-6">
           {!selectedClause || !draft ? (
-            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-sm text-slate-500">
+            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-border bg-card text-sm text-muted-foreground">
               {readOnly
                 ? "Select a clause to view every field."
                 : "Select a clause to view and update every field."}
             </div>
           ) : (
             <div className="mx-auto max-w-5xl space-y-5">
-              <div className="rounded-lg border border-slate-200 bg-white p-5">
+              <div className="rounded-lg border border-border bg-card p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="font-mono text-xs text-slate-500">
+                    <p className="font-mono text-xs text-muted-foreground">
                       {selectedClause.original_clause_id ?? selectedClause.clause_id}
                     </p>
-                    <h1 className="mt-1 text-2xl font-semibold text-slate-900">
+                    <h1 className="mt-1 text-2xl font-semibold text-foreground">
                       {selectedClause.name}
                     </h1>
-                    <p className="mt-1 text-sm text-slate-500">
+                    <p className="mt-1 text-sm text-muted-foreground">
                       {selectedClause.playbook_name ?? "Default Playbook"} ·{" "}
                       {selectedClause.law_type ?? "General Commercial"} ·{" "}
                       {selectedClause.party_name ?? "Opposite party"} · v
@@ -500,7 +560,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                     </p>
                   </div>
                   {readOnly ? (
-                    <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
+                    <span className="rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-semibold text-muted-foreground">
                       Read-only access
                     </span>
                   ) : (
@@ -508,7 +568,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                       <button
                         type="button"
                         onClick={() => setDraft(clauseDraft(selectedClause))}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground"
                       >
                         Reset
                       </button>
@@ -516,7 +576,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                         type="button"
                         onClick={saveDraft}
                         disabled={isSaving}
-                        className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                        className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
                       >
                         {isSaving ? "Saving..." : "Save changes"}
                       </button>
@@ -530,33 +590,33 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                 )}
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-white p-5">
+              <div className="rounded-lg border border-border bg-card p-5">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <label className="text-xs font-semibold text-slate-500">
+                  <label className="text-xs font-semibold text-muted-foreground">
                     Name
                     <input
                       value={draft.name ?? ""}
                       onChange={(event) => updateDraftField("name", event.target.value)}
                       readOnly={readOnly}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                     />
                   </label>
-                  <label className="text-xs font-semibold text-slate-500">
+                  <label className="text-xs font-semibold text-muted-foreground">
                     Clause type
                     <input
                       value={draft.clause_type ?? ""}
                       onChange={(event) => updateDraftField("clause_type", event.target.value)}
                       readOnly={readOnly}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                     />
                   </label>
-                  <label className="text-xs font-semibold text-slate-500">
+                  <label className="text-xs font-semibold text-muted-foreground">
                     Siemens law domain
                     <select
                       value={draft.law_type ?? ""}
                       onChange={(event) => updateDraftField("law_type", event.target.value)}
                       disabled={readOnly}
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens disabled:bg-slate-50"
+                      className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens disabled:bg-muted/40"
                     >
                       <option value="">Unassigned</option>
                       {SIEMENS_LAW_TYPES.map((type) => (
@@ -566,7 +626,7 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                       ))}
                     </select>
                   </label>
-                  <label className="text-xs font-semibold text-slate-500 md:col-span-2">
+                  <label className="text-xs font-semibold text-muted-foreground md:col-span-2">
                     Keywords
                     <input
                       value={(draft.keywords ?? []).join(", ")}
@@ -580,30 +640,30 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                         )
                       }
                       readOnly={readOnly}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      className="mt-1 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                     />
                   </label>
                   {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
-                    <label key={field} className="text-xs font-semibold text-slate-500">
+                    <label key={field} className="text-xs font-semibold text-muted-foreground">
                       {formatLabel(field)}
                       <textarea
                         value={draft.positions?.[field] ?? ""}
                         onChange={(event) => updatePositionField(field, event.target.value)}
                         readOnly={readOnly}
-                        className="mt-1 h-28 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                        className="mt-1 h-28 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                       />
                     </label>
                   ))}
-                  <label className="text-xs font-semibold text-slate-500">
+                  <label className="text-xs font-semibold text-muted-foreground">
                     Red line
                     <textarea
                       value={draft.red_line ?? ""}
                       onChange={(event) => updateDraftField("red_line", event.target.value)}
                       readOnly={readOnly}
-                      className="mt-1 h-28 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      className="mt-1 h-28 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                     />
                   </label>
-                  <label className="text-xs font-semibold text-slate-500 md:col-span-2">
+                  <label className="text-xs font-semibold text-muted-foreground md:col-span-2">
                     Escalation trigger
                     <textarea
                       value={draft.escalation_trigger ?? ""}
@@ -611,10 +671,10 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                         updateDraftField("escalation_trigger", event.target.value)
                       }
                       readOnly={readOnly}
-                      className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      className="mt-1 h-24 w-full rounded-lg border border-border px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-siemens"
                     />
                   </label>
-                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                  <label className="flex items-center gap-2 text-sm font-semibold text-foreground/80">
                     <input
                       type="checkbox"
                       checked={Boolean(draft.always_escalate)}
@@ -629,9 +689,9 @@ export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) 
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-white p-5">
-                <h3 className="font-semibold text-slate-900">Source Excerpt</h3>
-                <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+              <div className="rounded-lg border border-border bg-card p-5">
+                <h3 className="font-semibold text-foreground">Source Excerpt</h3>
+                <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/40 p-3 text-xs leading-relaxed text-foreground/80">
                   {selectedClause.raw_source_segment || "No source text available"}
                 </p>
               </div>

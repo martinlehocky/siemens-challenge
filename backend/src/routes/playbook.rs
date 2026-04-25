@@ -2381,11 +2381,10 @@ fn compute_clause_status(clause: &Value) -> &'static str {
 }
 
 fn sort_clause_dashboard(a: &Value, b: &Value) -> std::cmp::Ordering {
-    let a_open = compute_clause_status(a) != "ok";
-    let b_open = compute_clause_status(b) != "ok";
-    b_open
-        .cmp(&a_open)
+    compare_clause_rule_number(a, b)
+        .then_with(|| clause_label(a, "playbook_name").cmp(&clause_label(b, "playbook_name")))
         .then_with(|| clause_name(a).cmp(&clause_name(b)))
+        .then_with(|| clause_label(a, "clause_id").cmp(&clause_label(b, "clause_id")))
 }
 
 fn sort_clause_review(a: &Value, b: &Value) -> std::cmp::Ordering {
@@ -2407,15 +2406,95 @@ fn sort_clause_review(a: &Value, b: &Value) -> std::cmp::Ordering {
     };
     rank(a)
         .cmp(&rank(b))
+        .then_with(|| compare_clause_rule_number(a, b))
         .then_with(|| clause_name(a).cmp(&clause_name(b)))
 }
 
 fn clause_name(clause: &Value) -> String {
+    clause_label(clause, "name")
+}
+
+fn clause_label(clause: &Value, key: &str) -> String {
     clause
-        .get("name")
+        .get(key)
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_ascii_lowercase()
+}
+
+fn compare_clause_rule_number(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (clause_rule_number_parts(a), clause_rule_number_parts(b)) {
+        (Some(a_parts), Some(b_parts)) => compare_number_parts(&a_parts, &b_parts),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn clause_rule_number_parts(clause: &Value) -> Option<Vec<u64>> {
+    let clause_id = clause.get("clause_id").and_then(Value::as_str);
+    let clause_id_suffix = clause_id
+        .and_then(|value| value.rsplit([':', '/']).next())
+        .filter(|value| !value.trim().is_empty());
+
+    for candidate in [
+        clause.get("original_clause_id").and_then(Value::as_str),
+        clause_id_suffix,
+        clause_id,
+        clause.get("name").and_then(Value::as_str),
+        clause.get("clause_type").and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(parts) = extract_rule_number_parts(candidate) {
+            return Some(parts);
+        }
+    }
+
+    None
+}
+
+fn extract_rule_number_parts(value: &str) -> Option<Vec<u64>> {
+    let mut digits = String::new();
+    let mut started = false;
+
+    for ch in value.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            started = true;
+            continue;
+        }
+
+        if started && matches!(ch, '.' | '_' | '-') {
+            digits.push('.');
+            continue;
+        }
+
+        if started {
+            break;
+        }
+    }
+
+    let parts = digits
+        .trim_matches('.')
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect::<Vec<_>>();
+
+    if parts.is_empty() { None } else { Some(parts) }
+}
+
+fn compare_number_parts(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let max_len = a.len().max(b.len());
+    for idx in 0..max_len {
+        let ordering = a.get(idx).unwrap_or(&0).cmp(b.get(idx).unwrap_or(&0));
+        if ordering != std::cmp::Ordering::Equal {
+            return ordering;
+        }
+    }
+    std::cmp::Ordering::Equal
 }
 
 fn deep_merge(target: &mut Value, patch: &Value) {
@@ -3917,12 +3996,15 @@ mod tests {
     fn review_sort_prioritizes_low_confidence_pending() {
         let mut low = complete_clause();
         low["name"] = Value::String("B".to_string());
+        low["original_clause_id"] = Value::String("3".to_string());
         low["low_confidence"] = Value::Bool(true);
         let mut approved = complete_clause();
         approved["name"] = Value::String("A".to_string());
+        approved["original_clause_id"] = Value::String("1".to_string());
         approved["meta"]["review_status"] = Value::String("approved".to_string());
         let mut pending = complete_clause();
         pending["name"] = Value::String("C".to_string());
+        pending["original_clause_id"] = Value::String("2".to_string());
         pending["low_confidence"] = Value::Bool(false);
 
         let mut clauses = vec![approved, pending, low];
@@ -3931,6 +4013,56 @@ mod tests {
         assert_eq!(clauses[0]["name"], Value::String("B".to_string()));
         assert_eq!(clauses[1]["name"], Value::String("C".to_string()));
         assert_eq!(clauses[2]["name"], Value::String("A".to_string()));
+    }
+
+    #[test]
+    fn dashboard_sort_orders_clauses_by_rule_number() {
+        let mut rule_two = complete_clause();
+        rule_two["name"] = Value::String("Rule two".to_string());
+        rule_two["original_clause_id"] = Value::String("2".to_string());
+
+        let mut rule_ten = complete_clause();
+        rule_ten["name"] = Value::String("Rule ten".to_string());
+        rule_ten["original_clause_id"] = Value::String("10".to_string());
+
+        let mut rule_one_two = complete_clause();
+        rule_one_two["name"] = Value::String("Rule one two".to_string());
+        rule_one_two["original_clause_id"] = Value::String("1.2".to_string());
+
+        let mut clauses = vec![rule_ten, rule_two, rule_one_two];
+        clauses.sort_by(sort_clause_dashboard);
+
+        assert_eq!(
+            clauses[0]["name"],
+            Value::String("Rule one two".to_string())
+        );
+        assert_eq!(clauses[1]["name"], Value::String("Rule two".to_string()));
+        assert_eq!(clauses[2]["name"], Value::String("Rule ten".to_string()));
+    }
+
+    #[test]
+    fn rule_number_falls_back_to_clause_id_suffix() {
+        let mut rule_two = complete_clause();
+        rule_two["name"] = Value::String("Rule two".to_string());
+        rule_two["clause_id"] = Value::String("playbook-20260425T230235312:2".to_string());
+        rule_two
+            .as_object_mut()
+            .unwrap()
+            .remove("original_clause_id");
+
+        let mut rule_ten = complete_clause();
+        rule_ten["name"] = Value::String("Rule ten".to_string());
+        rule_ten["clause_id"] = Value::String("playbook-20260425T230235312:10".to_string());
+        rule_ten
+            .as_object_mut()
+            .unwrap()
+            .remove("original_clause_id");
+
+        let mut clauses = vec![rule_ten, rule_two];
+        clauses.sort_by(sort_clause_dashboard);
+
+        assert_eq!(clauses[0]["name"], Value::String("Rule two".to_string()));
+        assert_eq!(clauses[1]["name"], Value::String("Rule ten".to_string()));
     }
 
     #[test]

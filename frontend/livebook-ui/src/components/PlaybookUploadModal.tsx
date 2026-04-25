@@ -1,6 +1,29 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircle2Icon,
+  FileTextIcon,
+  Loader2Icon,
+  UploadCloudIcon,
+  XIcon,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Notice, StatusBadge } from "@/components/premium";
+import { cn } from "@/lib/utils";
 
 type UploadState = "idle" | "uploading" | "success" | "error";
 type UploadMode = "create" | "update";
@@ -102,28 +125,28 @@ function DiffBucket({
   items?: DiffItem[];
 }) {
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4">
+    <section className="rounded-lg border border-border bg-card p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+        <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <i className={`${icon} ${tone}`} />
           {title}
         </h4>
-        <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">
+        <span className="rounded-full bg-muted px-2 py-1 text-xs font-semibold text-muted-foreground">
           {items.length}
         </span>
       </div>
       {items.length === 0 ? (
-        <p className="text-sm text-slate-500">None</p>
+        <p className="text-sm text-muted-foreground">None</p>
       ) : (
         <div className="space-y-3">
           {items.map((item) => (
-            <div key={item.clause_id} className="rounded-lg bg-slate-50 p-3">
-              <p className="font-mono text-xs text-slate-500">{item.clause_id}</p>
-              <p className="mt-1 text-sm font-semibold text-slate-900">{item.name}</p>
+            <div key={item.clause_id} className="rounded-lg bg-muted/40 p-3">
+              <p className="font-mono text-xs text-muted-foreground">{item.clause_id}</p>
+              <p className="mt-1 text-sm font-semibold text-foreground">{item.name}</p>
               {item.changed_fields && item.changed_fields.length > 0 && (
                 <div className="mt-2 space-y-1">
                   {item.changed_fields.slice(0, 4).map((field) => (
-                    <p key={field.field} className="text-xs text-slate-600">
+                    <p key={field.field} className="text-xs text-muted-foreground">
                       <span className="font-semibold">{field.field}:</span>{" "}
                       {field.from} {"->"} {field.to}
                     </p>
@@ -320,122 +343,141 @@ export default function PlaybookUploadModal({
       : "Update a Playbook";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 px-4 backdrop-blur-sm">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <Dialog open onOpenChange={(open) => !open && onClose?.()}>
+      <DialogContent
+        className="max-h-[92vh] w-[min(920px,calc(100vw-3rem))] max-w-none gap-0 overflow-hidden p-0 sm:max-w-none"
+        showCloseButton={false}
+      >
         {uploadState === "success" ? (
-          <div className="p-10 text-center">
-            <div className="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-full bg-green-50">
-              <i className="ri-check-line text-3xl text-green-600" />
+          <div className="flex flex-col items-center px-8 py-12 text-center">
+            <div className="mb-4 flex size-12 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <CheckCircle2Icon className="size-6" />
             </div>
-            <h3 className="mb-2 text-xl font-semibold text-slate-900">
+            <DialogTitle className="text-xl">
               {uploadMode === "update" ? "Playbook Updated" : "Playbook Created"}
-            </h3>
-            <p className="text-slate-500">Getting rules ready...</p>
+            </DialogTitle>
+            <DialogDescription className="mt-2">Getting rules ready...</DialogDescription>
           </div>
         ) : (
           <>
-            <div className="shrink-0 border-b border-slate-200 px-8 py-5">
+            <DialogHeader className="border-b px-6 py-4">
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Upload PDF, DOCX, or XLSX source files as{" "}
-                    {uploaderRole === "lawyer" ? "Legal Counsel" : "Business User"}
-                  </p>
+                <div className="min-w-0">
+                  <DialogTitle className="text-xl font-semibold tracking-tight">
+                    {title}
+                  </DialogTitle>
+                  <DialogDescription className="mt-2">
+                    Upload source files as{" "}
+                    {uploaderRole === "lawyer" ? "Legal Counsel" : "Business User"}.
+                  </DialogDescription>
                 </div>
-                {onClose && (
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
-                    title="Close"
-                  >
-                    <i className="ri-close-line" />
-                  </button>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-lg"
+                  onClick={onClose}
+                  aria-label="Close"
+                >
+                  <XIcon />
+                </Button>
               </div>
-            </div>
+            </DialogHeader>
 
-            <div className="min-h-0 overflow-y-auto px-8 py-5">
+            <div className="min-h-0 overflow-y-auto px-6 py-4">
               {!draft && (
-                <>
-                  <div className="mb-4 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1">
-                    {(["create", "update"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          setUploadMode(mode);
-                          setDraft(null);
-                          setErrorMessage("");
-                          setUploadState("idle");
-                        }}
-                        className={`rounded-md px-3 py-2 text-sm font-semibold transition-colors ${
-                          uploadMode === mode
-                            ? "bg-white text-siemens-dark shadow-sm"
-                            : "text-slate-500 hover:text-slate-900"
-                        }`}
-                      >
-                        {mode === "create" ? "New playbook" : "Update existing"}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex flex-col gap-5">
+                  <ToggleGroup
+                    type="single"
+                    value={uploadMode}
+                    onValueChange={(value) => {
+                      const mode = value as UploadMode;
+                      if (mode) {
+                        setUploadMode(mode);
+                        setDraft(null);
+                        setErrorMessage("");
+                        setUploadState("idle");
+                      }
+                    }}
+                    variant="outline"
+                    className="grid w-full grid-cols-2 rounded-lg bg-muted p-1"
+                  >
+                    <ToggleGroupItem
+                      value="create"
+                      className="h-10 rounded-md data-[state=on]:bg-card data-[state=on]:text-siemens-dark data-[state=on]:shadow-sm"
+                    >
+                      New playbook
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="update"
+                      className="h-10 rounded-md data-[state=on]:bg-card data-[state=on]:text-siemens-dark data-[state=on]:shadow-sm"
+                    >
+                      Update existing
+                    </ToggleGroupItem>
+                  </ToggleGroup>
 
                   {uploadMode === "update" ? (
-                    <label className="mb-4 block text-xs font-semibold text-slate-500">
-                      Existing playbook
-                      <select
-                        value={targetPlaybookId}
-                        onChange={(event) => setTargetPlaybookId(event.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                      >
-                        {playbooks.map((playbook) => (
-                          <option key={playbook.id} value={playbook.id}>
-                            {playbook.name} ({playbook.clause_count} clauses)
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <Field>
+                      <FieldLabel>Existing playbook</FieldLabel>
+                      <Select value={targetPlaybookId} onValueChange={setTargetPlaybookId}>
+                        <SelectTrigger className="h-11 w-full">
+                          <SelectValue placeholder="Select playbook" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {playbooks.map((playbook) => (
+                              <SelectItem key={playbook.id} value={playbook.id}>
+                                {playbook.name} ({playbook.clause_count} clauses)
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
                   ) : (
-                    <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-[1fr_220px_220px]">
-                      <label className="text-xs font-semibold text-slate-500">
-                        Playbook name
-                        <input
+                    <FieldGroup className="grid min-w-0 gap-4 md:grid-cols-[minmax(240px,1fr)_minmax(180px,220px)_minmax(220px,260px)]">
+                      <Field>
+                        <FieldLabel>Playbook name</FieldLabel>
+                        <Input
                           value={playbookName}
                           onChange={(event) => setPlaybookName(event.target.value)}
                           placeholder="Siemens NDA Playbook"
-                          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
                         />
-                      </label>
-                      <label className="text-xs font-semibold text-slate-500">
-                        Opposite party
-                        <select
-                          value={oppositePartyName}
-                          onChange={(event) => setOppositePartyName(event.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                        >
-                          {OPPOSITE_PARTY_NAMES.map((name) => (
-                            <option key={name} value={name}>
-                              {name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="text-xs font-semibold text-slate-500">
-                        Siemens law domain
-                        <select
-                          value={lawType}
-                          onChange={(event) => setLawType(event.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                        >
-                          {SIEMENS_LAW_TYPES.map((type) => (
-                            <option key={type} value={type}>
-                              {type}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
+                      </Field>
+                      <Field>
+                        <FieldLabel>Opposite party</FieldLabel>
+                        <Select value={oppositePartyName} onValueChange={setOppositePartyName}>
+                          <SelectTrigger className="h-11 w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              {OPPOSITE_PARTY_NAMES.map((name) => (
+                                <SelectItem key={name} value={name}>
+                                  {name}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                      <Field>
+                        <FieldLabel>Domain</FieldLabel>
+                        <Select value={lawType} onValueChange={setLawType}>
+                          <SelectTrigger className="h-11 w-full min-w-0">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              {SIEMENS_LAW_TYPES.map((type) => (
+                                <SelectItem key={type} value={type}>
+                                  {type}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    </FieldGroup>
                   )}
 
                   <div
@@ -444,11 +486,13 @@ export default function PlaybookUploadModal({
                     onDragOver={handleDrag}
                     onDrop={handleDrop}
                     onClick={() => inputRef.current?.click()}
-                    className={`relative cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition-all duration-200 ${
+                    className={cn(
+                      "relative cursor-pointer rounded-lg border border-dashed p-5 text-center transition-colors",
                       dragActive
-                        ? "border-siemens bg-siemens-pale/50"
-                        : "border-slate-300 bg-slate-50 hover:border-siemens hover:bg-siemens-pale/30"
-                    } ${uploadState === "uploading" ? "pointer-events-none opacity-60" : ""}`}
+                        ? "border-siemens bg-siemens-pale/60"
+                        : "border-border bg-muted/35 hover:border-siemens hover:bg-siemens-pale/30",
+                      uploadState === "uploading" && "pointer-events-none opacity-60"
+                    )}
                   >
                     <input
                       ref={inputRef}
@@ -465,23 +509,24 @@ export default function PlaybookUploadModal({
 
                     {uploadState === "uploading" ? (
                       <div className="flex flex-col items-center">
-                        <div className="mb-3 h-10 w-10 animate-spin rounded-full border-3 border-siemens/20 border-t-siemens" />
-                        <p className="text-sm font-medium text-slate-700">
+                        <Loader2Icon className="mb-3 size-8 animate-spin text-siemens" />
+                        <p className="text-sm font-medium text-foreground/80">
                           Uploading and processing...
                         </p>
-                        <p className="mt-1 text-xs text-slate-400">
+                        <p className="mt-1 text-xs text-muted-foreground/70">
                           This may take a few moments
                         </p>
                       </div>
                     ) : (
                       <>
-                        <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-siemens-pale">
-                          <i className="ri-upload-cloud-2-line text-2xl text-siemens" />
+                        <div className="mb-3 inline-flex size-11 items-center justify-center rounded-lg bg-siemens-pale text-siemens">
+                          <UploadCloudIcon className="size-5" />
                         </div>
-                        <p className="mb-1 text-sm font-medium text-slate-700">
-                          Click or drag files here
+                        <p className="text-sm font-semibold text-foreground">
+                          Drop source files here
                         </p>
-                        <p className="text-xs text-slate-400">
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Click to browse.{" "}
                           PDF, DOCX, and XLSX files are supported
                         </p>
                       </>
@@ -489,35 +534,36 @@ export default function PlaybookUploadModal({
                   </div>
 
                   {selectedFiles.length > 0 && (
-                    <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="rounded-lg border bg-muted/35 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         Selected files
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
                         {selectedFiles.map((file) => (
-                          <span
+                          <StatusBadge
                             key={`${file.name}-${file.size}`}
-                            className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700"
+                            tone="neutral"
                           >
+                            <FileTextIcon data-icon="inline-start" />
                             {file.name}
-                          </span>
+                          </StatusBadge>
                         ))}
                       </div>
                     </div>
                   )}
-                </>
+                </div>
               )}
 
               {draft && (
                 <div className="space-y-4">
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <Notice tone="warning">
                     Review update for{" "}
                     <span className="font-semibold">
                       {selectedPlaybook?.name ?? draft.target_playbook_id}
                     </span>
                     . Confirm applies {diffCount(draft.diff)} changes and creates next major
                     version.
-                  </div>
+                  </Notice>
                   <div className="grid gap-3 md:grid-cols-2">
                     <DiffBucket
                       title="Added"
@@ -540,7 +586,7 @@ export default function PlaybookUploadModal({
                     <DiffBucket
                       title="Unchanged"
                       icon="ri-checkbox-circle-line"
-                      tone="text-slate-500"
+                      tone="text-muted-foreground"
                       items={draft.diff?.unchanged}
                     />
                   </div>
@@ -548,55 +594,46 @@ export default function PlaybookUploadModal({
               )}
 
               {uploadState === "error" && (
-                <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3">
-                  <div className="flex items-start gap-2">
-                    <i className="ri-error-warning-line mt-0.5 text-red-600" />
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-red-800">Upload failed</p>
-                      <p className="mt-0.5 text-xs text-red-600">{errorMessage}</p>
-                    </div>
-                  </div>
-                  <button
+                <Notice tone="danger" title="Upload failed" className="mt-4">
+                  <p>{errorMessage}</p>
+                  <Button
                     type="button"
+                    variant="link"
                     onClick={handleRetry}
-                    className="mt-2 text-xs font-medium text-red-700 underline hover:text-red-800"
+                    className="mt-1 h-auto p-0 text-destructive"
                   >
                     Try again
-                  </button>
-                </div>
+                  </Button>
+                </Notice>
               )}
             </div>
 
-            <div className="shrink-0 border-t border-slate-200 px-8 py-4">
-              <div className="flex justify-end gap-2">
-                {draft && (
-                  <button
-                    type="button"
-                    onClick={() => setDraft(null)}
-                    className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600"
-                  >
-                    Back
-                  </button>
+            <DialogFooter className="mx-0 mb-0 mt-0 flex-row justify-end rounded-none border-t bg-card px-6 py-3">
+              {draft && (
+                <Button type="button" variant="outline" onClick={() => setDraft(null)}>
+                  Back
+                </Button>
+              )}
+              <Button
+                type="button"
+                onClick={draft ? () => void confirmDraft() : () => void uploadFiles()}
+                disabled={uploadState === "uploading" || isConfirming}
+              >
+                {(uploadState === "uploading" || isConfirming) && (
+                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
                 )}
-                <button
-                  type="button"
-                  onClick={draft ? () => void confirmDraft() : () => void uploadFiles()}
-                  disabled={uploadState === "uploading" || isConfirming}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                >
-                  {draft
-                    ? isConfirming
-                      ? "Applying..."
-                      : "Confirm update"
-                    : uploadMode === "update"
-                      ? "Review update"
-                      : "Create playbook"}
-                </button>
-              </div>
-            </div>
+                {draft
+                  ? isConfirming
+                    ? "Applying..."
+                    : "Confirm update"
+                  : uploadMode === "update"
+                    ? "Review update"
+                    : "Create playbook"}
+              </Button>
+            </DialogFooter>
           </>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -49,10 +49,10 @@ export default function HistoryNode({
       onClick={openVersion}
       onKeyDown={handleKeyDown}
       aria-label={`View ${data.version} for ${data.clauseName}`}
-      className={`w-full cursor-pointer rounded-lg bg-white shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
+      className={`w-full cursor-pointer rounded-lg bg-card shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-siemens/30 ${
         data.isActive
           ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
-          : "border border-slate-200 border-l-4 border-l-slate-300"
+          : "border border-border border-l-4 border-l-slate-300"
       }`}
     >
       <div className="p-5">
@@ -62,7 +62,7 @@ export default function HistoryNode({
               {data.version}
             </span>
             {data.versionId && (
-              <span className="font-mono text-[11px] font-semibold text-slate-500">
+              <span className="font-mono text-[11px] font-semibold text-muted-foreground">
                 {data.versionId}
               </span>
             )}
@@ -75,18 +75,18 @@ export default function HistoryNode({
           )}
         </div>
 
-        <p className="mb-1 text-sm font-semibold text-slate-900">
+        <p className="mb-1 text-sm font-semibold text-foreground">
           {data.clauseName}
         </p>
-        <p className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
+        <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
           <i className="ri-time-line"></i>
           {data.timestampLabel}: {data.date}
         </p>
-        <p className="mb-3 text-xs text-slate-500">
+        <p className="mb-3 text-xs text-muted-foreground">
           {data.author}
         </p>
 
-        <p className="mb-4 text-sm leading-relaxed text-slate-700">
+        <p className="mb-4 text-sm leading-relaxed text-foreground/80">
           {data.summary}
         </p>
 
@@ -97,7 +97,7 @@ export default function HistoryNode({
               event.stopPropagation();
               openVersion();
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-siemens"
           >
             <i className="ri-file-list-3-line"></i>
             View version
@@ -111,7 +111,7 @@ export default function HistoryNode({
                 onRevert(data);
               }}
               disabled={isReverting}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-siemens disabled:cursor-not-allowed disabled:opacity-60"
             >
               <i className={isReverting ? "ri-loader-4-line animate-spin" : "ri-arrow-go-back-line"}></i>
               {isReverting ? "Restoring..." : "Restore this version"}

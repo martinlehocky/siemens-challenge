@@ -65,15 +65,15 @@ export default function AIGeneratePromptModal({
       <div className="absolute inset-0 bg-black/40" onClick={onClose}></div>
 
       {/* Modal */}
-      <div className="relative bg-white rounded-xl shadow-xl w-full max-w-lg mx-4 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-slate-900">
+      <div className="relative bg-card rounded-xl shadow-xl w-full max-w-lg mx-4 overflow-hidden">
+        <div className="px-6 py-4 border-b border-border flex items-center justify-between">
+          <h3 className="text-base font-semibold text-foreground">
             <i className="ri-sparkling-line text-siemens mr-2"></i>
             Generate Rule with AI
           </h3>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 transition-colors"
+            className="text-muted-foreground/70 hover:text-muted-foreground transition-colors"
           >
             <i className="ri-close-line text-lg"></i>
           </button>
@@ -81,7 +81,7 @@ export default function AIGeneratePromptModal({
 
         <div className="px-6 py-4 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+            <label className="block text-sm font-medium text-foreground/80 mb-1.5">
               Describe what you want the rule to cover
             </label>
             <textarea
@@ -89,9 +89,9 @@ export default function AIGeneratePromptModal({
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="e.g., Create a rule about AI model training data rights. The vendor should retain ownership but grant us a perpetual license. Escalate if they ask for unlimited derivative works."
               rows={5}
-              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens resize-none"
+              className="w-full px-3 py-2.5 rounded-lg border border-border bg-muted/40 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens resize-none"
             />
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-muted-foreground/70 mt-1">
               The AI will read the entire current playbook for style reference.
             </p>
           </div>
@@ -104,10 +104,10 @@ export default function AIGeneratePromptModal({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-end gap-3">
+        <div className="px-6 py-4 border-t border-border flex items-center justify-end gap-3">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors"
+            className="px-4 py-2 rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted transition-colors"
           >
             Cancel
           </button>

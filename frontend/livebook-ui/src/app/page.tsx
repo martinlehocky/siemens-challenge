@@ -43,7 +43,7 @@ function AppShell() {
   };
 
   return (
-    <div className="flex h-screen">
+    <div className="premium-shell flex h-screen overflow-hidden">
       <Sidebar />
       <main className="flex-1 overflow-hidden">{renderContent()}</main>
     </div>

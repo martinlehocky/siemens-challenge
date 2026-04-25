@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 type Category = "all" | "liability" | "termination" | "payment" | "ip" | "data" | "warranty";
 
@@ -12,6 +12,7 @@ interface PlaybookRule {
   description: string;
   standardPosition: string;
   fallback: string;
+  fallback2?: string;
   redLine: string;
   lastUpdated: string;
 }
@@ -26,123 +27,70 @@ const CATEGORIES: { value: Category; label: string }[] = [
   { value: "warranty", label: "Warranty" },
 ];
 
-const MOCK_RULES: PlaybookRule[] = [
-  {
-    id: "4.2",
-    title: "Liability & Indemnification (EMEA)",
-    category: "liability",
-    categoryLabel: "Liability",
-    description:
-      "Defines liability caps and indemnification obligations for software license agreements in the EMEA region.",
-    standardPosition:
-      "Liability is capped at 100% of the annual license fees for all claims.",
-    fallback:
-      "Cap raised to 200% of annual fees, but only for gross negligence and willful misconduct.",
-    redLine:
-      "Never accept unlimited liability. Any request for uncapped liability must be escalated to Legal Counsel for approval.",
-    lastUpdated: "Apr 20, 2026",
-  },
-  {
-    id: "5.1",
-    title: "Termination & Exit (Germany)",
-    category: "termination",
-    categoryLabel: "Termination",
-    description:
-      "Governs notice periods, termination for convenience, and exit obligations for German contracts.",
-    standardPosition: "6-month notice period for either party.",
-    fallback: "12-month notice period for contracts over €500k ARR.",
-    redLine: "No notice period exceeding 12 months under any circumstance.",
-    lastUpdated: "Apr 18, 2026",
-  },
-  {
-    id: "3.1",
-    title: "Payment Terms (Global)",
-    category: "payment",
-    categoryLabel: "Payment",
-    description:
-      "Standard payment terms, invoicing schedules, and late payment penalties for all global contracts.",
-    standardPosition: "Net 30 days from invoice date.",
-    fallback: "Net 45 days for strategic accounts with >€250k ARR.",
-    redLine: "Never agree to payment terms exceeding 60 days.",
-    lastUpdated: "Apr 15, 2026",
-  },
-  {
-    id: "6.3",
-    title: "Intellectual Property & Licensing",
-    category: "ip",
-    categoryLabel: "IP & Licensing",
-    description:
-      "Ownership, licensing rights, and IP indemnification for customer data and Siemens platforms.",
-    standardPosition:
-      "Customer retains ownership of their data. Siemens retains ownership of the platform and all derivative works.",
-    fallback:
-      "Joint ownership only for custom developments with a separate Statement of Work.",
-    redLine: "Never transfer platform IP or source code to the customer.",
-    lastUpdated: "Apr 12, 2026",
-  },
-  {
-    id: "7.2",
-    title: "Data Localization & GDPR",
-    category: "data",
-    categoryLabel: "Data Protection",
-    description:
-      "Data residency requirements, GDPR compliance, and cross-border data transfer rules.",
-    standardPosition:
-      "All EMEA customer data stored in EU-based data centers (Frankfurt, Dublin).",
-    fallback:
-      "With explicit consent and DPA amendment, data may be processed in approved third countries.",
-    redLine:
-      "No data storage in non-approved jurisdictions without Legal and Compliance sign-off.",
-    lastUpdated: "Apr 10, 2026",
-  },
-  {
-    id: "8.1",
-    title: "Warranty & Support (Hardware)",
-    category: "warranty",
-    categoryLabel: "Warranty",
-    description:
-      "Warranty periods, support SLAs, and maintenance obligations for hardware components.",
-    standardPosition: "12-month warranty from delivery date.",
-    fallback: "24 months for strategic accounts with >€1M annual spend.",
-    redLine: "No warranty period exceeding 36 months.",
-    lastUpdated: "Apr 8, 2026",
-  },
-  {
-    id: "4.1",
-    title: "Liability & Indemnification (Americas)",
-    category: "liability",
-    categoryLabel: "Liability",
-    description:
-      "Liability caps and indemnification for Americas region, including carve-outs for IP infringement.",
-    standardPosition:
-      "Liability capped at 100% of annual fees. IP indemnification capped at 200%.",
-    fallback:
-      "Consequential damages excluded. Direct damages capped at fees paid in preceding 12 months.",
-    redLine:
-      "No unlimited liability. No indemnification for open-source components.",
-    lastUpdated: "Apr 5, 2026",
-  },
-  {
-    id: "5.2",
-    title: "Termination for Cause",
-    category: "termination",
-    categoryLabel: "Termination",
-    description:
-      "Grounds for immediate termination including material breach, insolvency, and force majeure.",
-    standardPosition:
-      "30-day cure period for material breach before termination.",
-    fallback: "15-day cure period for payment breaches only.",
-    redLine: "No cure period for IP infringement or confidentiality breaches.",
-    lastUpdated: "Apr 3, 2026",
-  },
-];
+function inferCategory(name: string): Category {
+  const lower = name.toLowerCase();
+  if (lower.includes("liabilit") || lower.includes("indemnif")) return "liability";
+  if (lower.includes("terminat") || lower.includes("exit")) return "termination";
+  if (lower.includes("payment") || lower.includes("invoice")) return "payment";
+  if (lower.includes("ip") || lower.includes("intellectual property") || lower.includes("licens")) return "ip";
+  if (lower.includes("data") || lower.includes("gdpr") || lower.includes("privacy")) return "data";
+  if (lower.includes("warrant")) return "warranty";
+  return "liability";
+}
 
-export default function PlaybookRules() {
+interface PlaybookRulesProps {
+  refreshKey?: number;
+}
+
+export default function PlaybookRules({ refreshKey }: PlaybookRulesProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeCategory, setActiveCategory] = useState<Category>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [rules, setRules] = useState<PlaybookRule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const filteredRules = MOCK_RULES.filter((rule) => {
+  useEffect(() => {
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await fetch("/api/playbook");
+        if (!res.ok) {
+          const text = await res.text();
+          setError(text || `Failed to load playbook (${res.status})`);
+          setRules([]);
+          return;
+        }
+        const data = await res.json();
+        const arr = Array.isArray(data) ? data : [];
+        const mapped: PlaybookRule[] = arr.map((item: any) => {
+          const cat = inferCategory(item.name || "");
+          return {
+            id: item.clause_id || "unknown",
+            title: item.name || "Untitled Rule",
+            category: cat,
+            categoryLabel: CATEGORIES.find((c) => c.value === cat)?.label || "General",
+            description: item.escalation_trigger || "",
+            standardPosition: item.positions?.preferred || "",
+            fallback: item.positions?.fallback_1 || "",
+            fallback2: item.positions?.fallback_2 || "",
+            redLine: item.red_line || "",
+            lastUpdated: item.meta?.version ? `v${item.meta.version}` : "",
+          };
+        });
+        setRules(mapped);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Network error");
+        setRules([]);
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [refreshKey]);
+
+  const filteredRules = rules.filter((rule) => {
     const matchesSearch =
       rule.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       rule.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -163,7 +111,7 @@ export default function PlaybookRules() {
           </p>
         </div>
         <div className="text-xs text-slate-500">
-          {MOCK_RULES.length} rules in library
+          {rules.length} rules in library
         </div>
       </header>
 
@@ -199,7 +147,26 @@ export default function PlaybookRules() {
       {/* Rules Grid */}
       <div className="flex-1 overflow-y-auto p-6">
         <div className="max-w-5xl mx-auto">
-          {filteredRules.length === 0 && (
+          {loading && (
+            <div className="flex flex-col items-center justify-center h-64 text-center">
+              <div className="w-10 h-10 border-3 border-siemens/20 border-t-siemens rounded-full animate-spin mb-3"></div>
+              <p className="text-sm text-slate-500">Loading playbook...</p>
+            </div>
+          )}
+
+          {error && !loading && (
+            <div className="flex flex-col items-center justify-center h-64 text-center">
+              <div className="w-12 h-12 rounded-xl bg-red-50 flex items-center justify-center mb-3">
+                <i className="ri-error-warning-line text-xl text-red-500"></i>
+              </div>
+              <h3 className="text-base font-semibold text-slate-900 mb-1">
+                Failed to load playbook
+              </h3>
+              <p className="text-sm text-slate-500">{error}</p>
+            </div>
+          )}
+
+          {!loading && !error && filteredRules.length === 0 && (
             <div className="flex flex-col items-center justify-center h-64 text-center">
               <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
                 <i className="ri-search-line text-xl text-slate-400"></i>
@@ -208,7 +175,9 @@ export default function PlaybookRules() {
                 No rules found
               </h3>
               <p className="text-sm text-slate-500">
-                Try adjusting your search or filter criteria.
+                {rules.length === 0
+                  ? "Upload a playbook to see rules here."
+                  : "Try adjusting your search or filter criteria."}
               </p>
             </div>
           )}
@@ -276,13 +245,27 @@ export default function PlaybookRules() {
                       <div className="flex items-center gap-2 mb-1">
                         <div className="w-2 h-2 rounded-full bg-amber-500"></div>
                         <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                          Fallback
+                          Fallback 1
                         </span>
                       </div>
                       <p className="text-sm text-slate-800 pl-4 leading-relaxed">
                         {rule.fallback}
                       </p>
                     </div>
+
+                    {rule.fallback2 && (
+                      <div>
+                        <div className="flex items-center gap-2 mb-1">
+                          <div className="w-2 h-2 rounded-full bg-amber-400"></div>
+                          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                            Fallback 2
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-800 pl-4 leading-relaxed">
+                          {rule.fallback2}
+                        </p>
+                      </div>
+                    )}
 
                     <div>
                       <div className="flex items-center gap-2 mb-1">

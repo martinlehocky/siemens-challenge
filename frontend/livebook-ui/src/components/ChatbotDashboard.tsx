@@ -1,44 +1,186 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
+import { useChat } from "../app/context/ChatContext";
+import { useAuth } from "../app/context/AuthContext";
+import type { AssessmentData } from "../app/context/ChatContext";
 
-interface Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  timestamp: string;
+function AssessmentBadge({ value }: { value: string }) {
+  const lower = value.toLowerCase();
+  if (lower === "yes") {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-100 text-green-700 text-xs font-bold uppercase tracking-wide border border-green-200">
+        <span className="w-2 h-2 rounded-full bg-green-500"></span>
+        Yes
+      </span>
+    );
+  }
+  if (lower === "no") {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-100 text-red-700 text-xs font-bold uppercase tracking-wide border border-red-200">
+        <span className="w-2 h-2 rounded-full bg-red-500"></span>
+        No
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-700 text-xs font-bold uppercase tracking-wide border border-amber-200">
+      <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+      {value.toUpperCase()}
+    </span>
+  );
 }
 
-const INITIAL_MESSAGES: Message[] = [
-  {
-    id: "1",
-    role: "user",
-    content:
-      "What is the liability cap for software license agreements in EMEA?",
-    timestamp: "10:23 AM",
-  },
-  {
-    id: "2",
-    role: "assistant",
-    content: `According to **Playbook Rule 4.2 — Liability & Indemnification (EMEA)**, here is our position on liability caps for software license agreements:
+function AssessmentCard({ data }: { data: AssessmentData }) {
+  const [refOpen, setRefOpen] = useState(false);
 
-**Standard Position**
-Liability is capped at **100% of the annual license fees**.
+  return (
+    <div className="space-y-3">
+      {/* Assessment Badge */}
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+          Assessment
+        </span>
+        <AssessmentBadge value={data.applicable} />
+      </div>
 
-**Fallback Position**
-If the customer pushes back, we can agree to **200% of annual fees**, but only for gross negligence and willful misconduct.
+      {/* Description */}
+      {data.description && (
+        <p className="text-sm text-slate-800 leading-relaxed">
+          {data.description}
+        </p>
+      )}
 
-**Red Line**
-We never accept unlimited liability. Any request for uncapped liability must be escalated to Legal Counsel for approval.
+      {/* Collapsible Reference */}
+      {data.reference && (
+        <div className="rounded-lg border border-slate-200 overflow-hidden">
+          <button
+            onClick={() => setRefOpen(!refOpen)}
+            className="w-full flex items-center justify-between px-3 py-2 bg-slate-50 hover:bg-slate-100 transition-colors text-left"
+          >
+            <span className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+              <i className="ri-book-open-line"></i>
+              Reference from Playbook
+            </span>
+            <i
+              className={`ri-arrow-down-s-line text-slate-400 transition-transform ${
+                refOpen ? "rotate-180" : ""
+              }`}
+            ></i>
+          </button>
+          {refOpen && (
+            <div className="px-3 py-3 bg-white">
+              <p className="text-sm text-slate-700 leading-relaxed italic border-l-2 border-siemens pl-3">
+                &ldquo;{data.reference}&rdquo;
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
-Would you like me to generate contract language for the Standard Position?`,
-    timestamp: "10:24 AM",
-  },
-];
+function EscalationBanner({
+  onEscalate,
+  onDismiss,
+}: {
+  onEscalate: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200">
+      <div className="flex items-start gap-2">
+        <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
+        <div className="flex-1">
+          <p className="text-sm font-medium text-amber-800">
+            This response mentions a red line or escalation trigger.
+          </p>
+          <p className="text-xs text-amber-600 mt-0.5">
+            Consider sending to Legal Counsel for review.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onEscalate}
+            className="px-3 py-1.5 rounded-md bg-amber-600 text-white text-xs font-medium hover:bg-amber-700 transition-colors"
+          >
+            Escalate to Legal
+          </button>
+          <button
+            onClick={onDismiss}
+            className="text-xs text-amber-600 hover:text-amber-800 underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MessageActions({
+  onEscalate,
+}: {
+  onEscalate: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        className="p-1.5 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+      >
+        <i className="ri-more-line text-sm"></i>
+      </button>
+      {open && (
+        <>
+          <div
+            className="fixed inset-0 z-10"
+            onClick={() => setOpen(false)}
+          />
+          <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg border border-slate-200 shadow-lg z-20 py-1">
+            <button
+              onClick={() => {
+                setOpen(false);
+                onEscalate();
+              }}
+              className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+            >
+              <i className="ri-arrow-up-line text-amber-500"></i>
+              Escalate to Legal
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MessageContent({ message }: { message: { content: string; assessment?: AssessmentData } }) {
+  if (message.assessment) {
+    return <AssessmentCard data={message.assessment} />;
+  }
+
+  return (
+    <div className="whitespace-pre-wrap">
+      {message.content.split("**").map((part, i) =>
+        i % 2 === 1 ? (
+          <strong key={i} className="font-semibold">
+            {part}
+          </strong>
+        ) : (
+          part
+        )
+      )}
+    </div>
+  );
+}
 
 export default function ChatbotDashboard() {
-  const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
-  const [input, setInput] = useState("");
+  const { messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion } = useChat();
+  const { addEscalation } = useAuth();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -51,34 +193,15 @@ export default function ChatbotDashboard() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
-
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      role: "user",
-      content: input.trim(),
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
+    if (!input.trim() || isLoading) return;
+    const question = input.trim();
     setInput("");
+    sendMessage(question);
+  };
 
-    // Simulate AI response
-    setTimeout(() => {
-      const assistantMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: "assistant",
-        content: `I've found the relevant playbook rule for your question. Let me know if you need the full contract clause or want to escalate this to Legal Counsel for a tailored review.`,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      };
-      setMessages((prev) => [...prev, assistantMessage]);
-    }, 1200);
+  const handleEscalate = (question: string, aiResponse: string, relatedClauseId?: string) => {
+    addEscalation({ question, aiResponse, status: "pending", relatedClauseId });
+    clearEscalationSuggestion();
   };
 
   return (
@@ -114,53 +237,80 @@ export default function ChatbotDashboard() {
           </div>
         )}
 
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={`flex gap-4 ${
-              message.role === "user" ? "justify-end" : "justify-start"
-            }`}
-          >
-            {message.role === "assistant" && (
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-siemens-pale flex items-center justify-center">
-                <i className="ri-sparkling-line text-siemens text-sm"></i>
-              </div>
-            )}
-            <div
-              className={`max-w-2xl px-5 py-4 rounded-2xl text-sm leading-relaxed ${
-                message.role === "user"
-                  ? "bg-siemens text-white rounded-br-md"
-                  : "bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-sm"
-              }`}
-            >
-              <div className="whitespace-pre-wrap">
-                {message.content.split("**").map((part, i) =>
-                  i % 2 === 1 ? (
-                    <strong key={i} className="font-semibold">
-                      {part}
-                    </strong>
-                  ) : (
-                    part
-                  )
-                )}
-              </div>
+        {messages.map((message, index) => {
+          const isLastAssistant =
+            message.role === "assistant" &&
+            index === messages.length - 1 &&
+            lastEscalationSuggestion !== null;
+
+          return (
+            <div key={message.id} className="space-y-1">
               <div
-                className={`text-xs mt-2 ${
-                  message.role === "user"
-                    ? "text-siemens-pale"
-                    : "text-slate-400"
+                className={`flex gap-4 ${
+                  message.role === "user" ? "justify-end" : "justify-start"
                 }`}
               >
-                {message.timestamp}
+                {message.role === "assistant" && (
+                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-siemens-pale flex items-center justify-center">
+                    <i className="ri-sparkling-line text-siemens text-sm"></i>
+                  </div>
+                )}
+                <div className="flex flex-col gap-1 max-w-2xl">
+                  <div
+                    className={`group relative px-5 py-4 rounded-2xl text-sm leading-relaxed ${
+                      message.role === "user"
+                        ? "bg-siemens text-white rounded-br-md"
+                        : "bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-sm"
+                    }`}
+                  >
+                    {message.role === "assistant" && (
+                      <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <MessageActions
+                          onEscalate={() =>
+                            handleEscalate(
+                              messages[index - 1]?.content || "",
+                              message.content || `${message.assessment?.applicable}: ${message.assessment?.description}`,
+                              undefined
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+                    <MessageContent message={message} />
+                    <div
+                      className={`text-xs mt-2 ${
+                        message.role === "user"
+                          ? "text-siemens-pale"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {message.timestamp}
+                    </div>
+                  </div>
+
+                  {/* Auto-suggestion banner for last assistant message */}
+                  {isLastAssistant && lastEscalationSuggestion && (
+                    <EscalationBanner
+                      onEscalate={() =>
+                        handleEscalate(
+                          lastEscalationSuggestion.question,
+                          lastEscalationSuggestion.aiResponse,
+                          lastEscalationSuggestion.relatedClauseId
+                        )
+                      }
+                      onDismiss={clearEscalationSuggestion}
+                    />
+                  )}
+                </div>
+                {message.role === "user" && (
+                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center">
+                    <i className="ri-user-line text-slate-600 text-sm"></i>
+                  </div>
+                )}
               </div>
             </div>
-            {message.role === "user" && (
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center">
-                <i className="ri-user-line text-slate-600 text-sm"></i>
-              </div>
-            )}
-          </div>
-        ))}
+          );
+        })}
         <div ref={messagesEndRef} />
       </div>
 
@@ -187,10 +337,14 @@ export default function ChatbotDashboard() {
           </div>
           <button
             type="submit"
-            disabled={!input.trim()}
+            disabled={!input.trim() || isLoading}
             className="flex-shrink-0 w-12 h-12 rounded-xl bg-siemens text-white flex items-center justify-center hover:bg-siemens-dark disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
           >
-            <i className="ri-send-plane-fill text-lg"></i>
+            {isLoading ? (
+              <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+            ) : (
+              <i className="ri-send-plane-fill text-lg"></i>
+            )}
           </button>
         </form>
         <p className="text-center text-xs text-slate-400 mt-3">

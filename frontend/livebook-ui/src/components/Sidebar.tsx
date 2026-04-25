@@ -5,11 +5,18 @@ import { useAuth } from "../app/context/AuthContext";
 export default function Sidebar() {
   const { signOut, userRole, currentView, setView } = useAuth();
 
-  const navItems = [
+  const baseNavItems = [
     { icon: "ri-chat-3-line", label: "Current Chat", view: "chat" as const },
     { icon: "ri-history-line", label: "Past Queries", view: "history" as const },
     { icon: "ri-book-open-line", label: "Playbook Rules", view: "playbook" as const },
   ];
+
+  const lawyerNavItems = [
+    ...baseNavItems,
+    { icon: "ri-git-commit-line", label: "Version History", view: "versionHistory" as const },
+  ];
+
+  const navItems = userRole === "lawyer" ? lawyerNavItems : baseNavItems;
 
   const roleLabel = userRole === "business" ? "Business User" : "Legal Counsel";
   const roleIcon = userRole === "business" ? "ri-briefcase-line" : "ri-scales-line";

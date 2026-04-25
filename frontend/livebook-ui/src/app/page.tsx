@@ -7,6 +7,7 @@ import ChatbotDashboard from "../components/ChatbotDashboard";
 import LawyerDashboard from "../components/LawyerDashboard";
 import PastQueries from "../components/PastQueries";
 import PlaybookRules from "../components/PlaybookRules";
+import PlaybookHistory from "../components/PlaybookHistory";
 
 function AppShell() {
   const { userRole, currentView } = useAuth();
@@ -23,6 +24,8 @@ function AppShell() {
         return <PastQueries />;
       case "playbook":
         return <PlaybookRules />;
+      case "versionHistory":
+        return <PlaybookHistory />;
       default:
         return userRole === "business" ? <ChatbotDashboard /> : <LawyerDashboard />;
     }

@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useCallback } from "react";
 
 type UserRole = "business" | "lawyer" | null;
-type View = "chat" | "history" | "playbook";
+type View = "chat" | "history" | "playbook" | "versionHistory";
 
 interface AuthContextType {
   userRole: UserRole;

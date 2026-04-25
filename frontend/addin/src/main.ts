@@ -198,7 +198,7 @@ function reviewPanel() {
 
       <button class="primary-button" type="button" data-action="review-contract" ${state.reviewStatus === "loading" ? "disabled" : ""}>
         ${state.reviewStatus === "loading" ? icon("loader", "spin") : icon("scan")}
-        Run review
+        ${state.reviewStatus === "loading" ? "Running review" : session ? "Run review again" : "Run review"}
       </button>
 
       ${session ? metricsHtml(session) : ""}
@@ -241,7 +241,7 @@ function sessionSelectHtml() {
     <select id="reviewSession" class="select-input">
       ${state.reviewSessions
         .map((session) => {
-          const label = `${new Date(session.created_at).toLocaleString()} - ${session.metrics.contract_count} contracts`;
+          const label = `${new Date(session.created_at).toLocaleString()} - ${session.metrics.contract_count} contracts, ${session.metrics.matched_clause_count} rows`;
           return option(session.session_id, label, state.reviewSession?.session_id ?? "");
         })
         .join("")}
@@ -406,6 +406,16 @@ function clauseDetail(clause: PlaybookClause) {
 function evolvePanel() {
   const row = currentRow();
   const session = state.reviewSession;
+  const hasRows = Boolean(session?.rows.length);
+  const hasEligibleRows = Boolean(session?.rows.some((item) => !item.applied && item.confidence !== "low"));
+  const applyDisabled = state.applyStatus === "loading" || Boolean(session?.applied_at) || !hasEligibleRows;
+  const applyLabel = session?.applied_at
+    ? "Suggestions generated"
+    : !hasRows
+      ? "No review rows"
+      : !hasEligibleRows
+        ? "No eligible rows"
+        : "Generate suggestions";
   return `
     <section class="panel">
       <div class="panel-heading">
@@ -422,14 +432,15 @@ function evolvePanel() {
         session
           ? `
             ${metricsHtml(session)}
-            <button class="secondary-button" type="button" data-action="apply-insights" ${state.applyStatus === "loading" || Boolean(session.applied_at) ? "disabled" : ""}>
+            ${state.reviewSessions.length > 0 ? sessionSelectHtml() : ""}
+            <button class="secondary-button" type="button" data-action="apply-insights" ${applyDisabled ? "disabled" : ""}>
               ${state.applyStatus === "loading" ? icon("loader", "spin") : icon("branch")}
-              ${session.applied_at ? "Suggestions generated" : "Generate suggestions"}
+              ${state.applyStatus === "loading" ? "Generating suggestions" : applyLabel}
             </button>
             ${
               row
                 ? `<article class="detail-card">${detailBlock("Evidence", row.evidence)}${detailBlock("Rationale", row.rationale)}</article>`
-                : ""
+                : `<div class="empty-state">${icon("scan")}<span>Refresh or select a review session with rows before generating suggestions.</span></div>`
             }
           `
           : `<div class="empty-state">${icon("scan")}<span>Run or select a review session first.</span></div>`
@@ -657,7 +668,10 @@ async function handleReviewContract() {
     });
     state.selectedRowId = state.reviewSession.rows[0]?.row_id ?? null;
     state.reviewStatus = "success";
-    state.notice = "Review session created.";
+    state.notice =
+      state.reviewSession.rows.length > 0
+        ? `Review session created with ${state.reviewSession.rows.length} row${state.reviewSession.rows.length === 1 ? "" : "s"}.`
+        : "Review completed, but no playbook clauses matched this Word content.";
     await handleRefreshSessions(true);
     await loadClauseForRow(currentRow());
   } catch (error) {
@@ -741,12 +755,15 @@ async function handleRefreshSessions(silent = false) {
     const sessions = await listReviewSessions();
     state.reviewSessions = [...sessions].sort((a, b) => b.created_at.localeCompare(a.created_at));
     const currentId = state.reviewSession?.session_id;
+    const currentSession = state.reviewSessions.find((session) => session.session_id === currentId) ?? null;
     state.reviewSession =
-      state.reviewSessions.find((session) => session.session_id === currentId) ??
-      state.reviewSession ??
-      state.reviewSessions[0] ??
-      null;
-    state.selectedRowId = state.selectedRowId ?? state.reviewSession?.rows[0]?.row_id ?? null;
+      !silent || !currentSession?.rows.length
+        ? preferredReviewSession(state.reviewSessions)
+        : currentSession;
+    state.selectedRowId =
+      state.reviewSession?.rows.some((row) => row.row_id === state.selectedRowId)
+        ? state.selectedRowId
+        : state.reviewSession?.rows[0]?.row_id ?? null;
     state.reviewStatus = "success";
     await loadClauseForRow(currentRow());
   } catch (error) {
@@ -791,6 +808,15 @@ async function handleSelectClause(clauseId: string, shouldRender = true) {
 
 async function handleApplyInsights() {
   if (!state.reviewSession) return;
+  if (!state.reviewSession.rows.some((row) => !row.applied && row.confidence !== "low")) {
+    state.applyStatus = "error";
+    state.notice = "";
+    state.error = state.reviewSession.rows.length
+      ? "This review session has no eligible rows to generate suggestions from."
+      : "This review session has no rows. Refresh or run the review again first.";
+    render();
+    return;
+  }
   state.applyStatus = "loading";
   state.error = "";
   state.notice = "";
@@ -856,6 +882,15 @@ function currentRow() {
     rows.find((row) => row.row_id === state.selectedRowId) ??
     state.reviewSession?.rows.find((row) => row.row_id === state.selectedRowId) ??
     rows[0] ??
+    null
+  );
+}
+
+function preferredReviewSession(sessions: TabularReviewSession[]) {
+  return (
+    sessions.find((session) => session.rows.some((row) => !row.applied && row.confidence !== "low")) ??
+    sessions.find((session) => session.rows.length > 0) ??
+    sessions[0] ??
     null
   );
 }

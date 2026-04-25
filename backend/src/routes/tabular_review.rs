@@ -441,6 +441,13 @@ pub async fn apply_tabular_review_insights(
             "review session not found".to_string(),
         ))?;
 
+    if sessions[idx].rows.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "review session has no rows to apply".to_string(),
+        ));
+    }
+
     if sessions[idx].applied_at.is_some() {
         return Ok(Json(sessions[idx].clone()));
     }
@@ -462,6 +469,12 @@ pub async fn apply_tabular_review_insights(
         .filter(|row| should_apply_row(row, selected_ids.as_ref(), include_low_confidence))
         .cloned()
         .collect::<Vec<_>>();
+    if rows_to_apply.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "review session has no eligible rows to apply".to_string(),
+        ));
+    }
 
     for row in &rows_to_apply {
         let clause_idx = find_clause_index(&playbook, &row.clause_id)?;
@@ -608,7 +621,15 @@ async fn analyze_contract(
         )
         .await
         {
-            Ok(rows) => return Ok(rows),
+            Ok(rows) => {
+                return Ok(rows_with_local_empty_fallback(
+                    rows,
+                    contract_id,
+                    file_name,
+                    contract_text,
+                    &relevant_playbook,
+                ));
+            }
             Err((status, message)) => {
                 warn!(%status, %message, "OpenAI tabular review failed; using local fallback");
             }
@@ -620,6 +641,29 @@ async fn analyze_contract(
         contract_text,
         &relevant_playbook,
     ))
+}
+
+fn rows_with_local_empty_fallback(
+    rows: Vec<TabularReviewRow>,
+    contract_id: &str,
+    file_name: &str,
+    contract_text: &str,
+    playbook: &[Value],
+) -> Vec<TabularReviewRow> {
+    if !rows.is_empty() {
+        return rows;
+    }
+
+    let fallback_rows = analyze_contract_locally(contract_id, file_name, contract_text, playbook);
+    if fallback_rows.is_empty() {
+        rows
+    } else {
+        warn!(
+            fallback_row_count = fallback_rows.len(),
+            "OpenAI tabular review returned no rows; using local fallback"
+        );
+        fallback_rows
+    }
 }
 
 async fn analyze_contract_with_openai(
@@ -1585,6 +1629,51 @@ mod tests {
         assert_eq!(rows[0].clause_id, "C01");
         assert_eq!(rows[0].outcome, "fallback_1");
         assert_eq!(rows[0].playbook_version, 2);
+    }
+
+    #[test]
+    fn empty_openai_rows_use_local_fallback_when_text_matches_playbook() {
+        let playbook = vec![json!({
+            "clause_id": "NDA-01",
+            "name": "Marking of Confidential Info",
+            "clause_type": "Confidentiality",
+            "keywords": ["marking", "confidential information"],
+            "positions": {
+                "preferred": "Require confidential information to be marked Confidential."
+            },
+            "meta": { "version": 2 }
+        })];
+
+        let rows = rows_with_local_empty_fallback(
+            Vec::new(),
+            "contract-1",
+            "word-document",
+            "This Non-Disclosure Agreement protects confidential information and includes a marking process.",
+            &playbook,
+        );
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].clause_id, "NDA-01");
+        assert_eq!(rows[0].playbook_version, 2);
+    }
+
+    #[test]
+    fn empty_openai_rows_stay_empty_when_local_fallback_has_no_match() {
+        let playbook = vec![json!({
+            "clause_id": "NDA-01",
+            "name": "Marking of Confidential Info",
+            "keywords": ["confidential information"]
+        })];
+
+        let rows = rows_with_local_empty_fallback(
+            Vec::new(),
+            "contract-1",
+            "word-document",
+            "A short services schedule about delivery milestones.",
+            &playbook,
+        );
+
+        assert!(rows.is_empty());
     }
 
     #[test]

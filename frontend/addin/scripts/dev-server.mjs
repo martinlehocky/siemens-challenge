@@ -86,7 +86,10 @@ function serveStatic(req, res) {
     return;
   }
 
-  res.writeHead(200, { "content-type": contentType(filePath) });
+  res.writeHead(200, {
+    "content-type": contentType(filePath),
+    "cache-control": "no-store, max-age=0",
+  });
   fs.createReadStream(filePath).pipe(res);
 }
 

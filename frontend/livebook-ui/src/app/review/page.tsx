@@ -6,14 +6,30 @@ const API_BASE = "/api/backend";
 
 interface ReviewClause {
   clause_id: string;
+  original_clause_id?: string;
   name: string;
+  playbook_id?: string;
+  playbook_name?: string;
+  playbook_type?: string;
+  party_name?: string;
+  law_type?: string;
+  clause_type?: string;
+  source_files?: string[];
   positions?: Record<string, string>;
   red_line?: string;
   escalation_trigger?: string;
   always_escalate?: boolean;
   keywords?: string[];
   low_confidence?: boolean;
-  meta?: { review_status?: string; version?: number; approved_by?: string };
+  meta?: {
+    review_status?: string;
+    version?: number;
+    approved_by?: string;
+    pending_evolve?: boolean;
+    created_at?: string;
+    created_by?: string;
+    created_from?: string;
+  };
 }
 
 interface EscalationActor {
@@ -61,6 +77,10 @@ type ReviewItem =
       createdAt: string;
       createdBy: string;
       createdFrom: string;
+      playbookName: string;
+      counterparty: string;
+      sourceLabel: string;
+      reason: string;
       clause: ReviewClause;
     }
   | {
@@ -71,6 +91,10 @@ type ReviewItem =
       createdAt: string;
       createdBy: string;
       createdFrom: string;
+      playbookName: string;
+      counterparty: string;
+      sourceLabel: string;
+      reason: string;
       escalation: EscalationItem;
     };
 
@@ -112,6 +136,44 @@ function formatLabel(value: string) {
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function actorName(actor: EscalationActor) {
+  return actor.display_name || actor.email || "Business User";
+}
+
+function sourceFilesLabel(files?: string[]) {
+  if (!files || files.length === 0) return "";
+  if (files.length === 1) return files[0];
+  return `${files[0]} + ${files.length - 1} more`;
+}
+
+function clauseSourceLabel(clause: ReviewClause) {
+  const parts = [
+    clause.playbook_name,
+    sourceFilesLabel(clause.source_files),
+    clause.original_clause_id,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : clause.meta?.created_from ?? "playbook_ingest";
+}
+
+function clauseAttentionReason(clause: ReviewClause) {
+  if (clause.low_confidence) return "Low confidence extraction";
+  if (clause.meta?.pending_evolve) return "Evolve suggestion";
+  if ((clause.meta?.review_status ?? "pending") !== "approved") return "Pending clause review";
+  return "Open review item";
+}
+
+function clauseNeedsAttention(clause: ReviewClause) {
+  return (
+    clause.low_confidence ||
+    clause.meta?.pending_evolve ||
+    (clause.meta?.review_status ?? "pending") !== "approved"
+  );
+}
+
+function uniqueCount(values: string[]) {
+  return new Set(values.filter((value) => value.trim().length > 0)).size;
 }
 
 export default function ReviewPage() {
@@ -162,24 +224,45 @@ export default function ReviewPage() {
       title: item.clause_ref || "Chat escalation",
       status: item.status,
       createdAt: item.created_at,
-      createdBy: item.created_by.display_name || item.created_by.email || "Business User",
+      createdBy: actorName(item.created_by),
       createdFrom: item.created_from.source || "chat",
+      playbookName: item.clause_ref || "Referenced clause",
+      counterparty: actorName(item.created_by),
+      sourceLabel: `${item.created_from.source || "chat"} · ${item.created_from.message_id}`,
+      reason: "Chat escalation",
       escalation: item,
     }));
 
-    const clauseItems: ReviewItem[] = clauses.map((clause) => ({
-      type: "clause",
-      id: clause.clause_id,
-      title: clause.name,
-      status: clause.meta?.review_status ?? "pending",
-      createdAt: "Not Available",
-      createdBy: clause.meta?.approved_by ?? "Playbook Ingest",
-      createdFrom: "playbook_ingest",
-      clause,
-    }));
+    const clauseItems: ReviewItem[] = clauses
+      .filter(clauseNeedsAttention)
+      .map((clause) => ({
+        type: "clause",
+        id: clause.clause_id,
+        title: clause.name,
+        status: clause.meta?.review_status ?? "pending",
+        createdAt: clause.meta?.created_at ?? "",
+        createdBy: clause.meta?.created_by ?? clause.meta?.approved_by ?? "Legal Counsel",
+        createdFrom: clause.meta?.created_from ?? "playbook_ingest",
+        playbookName: clause.playbook_name ?? "Default Playbook",
+        counterparty: clause.party_name ?? "Unknown counterparty",
+        sourceLabel: clauseSourceLabel(clause),
+        reason: clauseAttentionReason(clause),
+        clause,
+      }));
 
     return [...escalationItems, ...clauseItems];
   }, [clauses, escalations]);
+
+  const dashboardStats = useMemo(
+    () => ({
+      total: items.length,
+      clausesPending: items.filter((item) => item.type === "clause").length,
+      escalations: items.filter((item) => item.type === "escalation").length,
+      playbooks: uniqueCount(items.map((item) => item.playbookName)),
+      counterparties: uniqueCount(items.map((item) => item.counterparty)),
+    }),
+    [items]
+  );
 
   const boundedActiveIndex = Math.min(activeIndex, Math.max(items.length - 1, 0));
   const activeItem = items[boundedActiveIndex];
@@ -193,6 +276,14 @@ export default function ReviewPage() {
     setDirection("prev");
     setActiveIndex((index) => Math.max(index - 1, 0));
   }, []);
+
+  const selectItem = useCallback(
+    (index: number) => {
+      setDirection(index >= boundedActiveIndex ? "next" : "prev");
+      setActiveIndex(index);
+    },
+    [boundedActiveIndex]
+  );
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -265,12 +356,14 @@ export default function ReviewPage() {
 
   return (
     <main className="flex h-full flex-col overflow-hidden bg-slate-50 p-6 text-slate-900">
-      <div className="mx-auto flex h-full w-full max-w-6xl flex-col">
+      <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold">Review Queue</h1>
             <p className="text-sm text-slate-500">
-              {items.length === 0 ? "No open review items" : `${boundedActiveIndex + 1} of ${items.length}`}
+              {items.length === 0
+                ? "No open review items"
+                : `${dashboardStats.total} items need attention`}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -290,12 +383,6 @@ export default function ReviewPage() {
               Next
               <i className="ri-arrow-right-line ml-1" />
             </button>
-            <button
-              onClick={refresh}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
-            >
-              Refresh
-            </button>
           </div>
         </header>
 
@@ -314,65 +401,136 @@ export default function ReviewPage() {
             No clauses or escalations are available for review.
           </div>
         ) : (
-          <section
-            key={activeItem.id}
-            className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
-                <h2 className="text-xl font-semibold">{activeItem.title}</h2>
-                <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">
-                    {activeItem.type === "clause" ? "Clause" : "Chat Escalation"}
-                  </span>
-                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-amber-700">
-                    {formatLabel(activeItem.status)}
-                  </span>
+          <div className="flex min-h-0 flex-1 flex-col gap-4">
+            <AttentionDashboard
+              items={items}
+              activeIndex={boundedActiveIndex}
+              stats={dashboardStats}
+              onSelect={selectItem}
+            />
+            <section
+              key={activeItem.id}
+              className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
+                  <h2 className="text-xl font-semibold">{activeItem.title}</h2>
+                  <p className="mt-1 text-sm text-slate-500">{activeItem.reason}</p>
                 </div>
+                <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-3">
+                  <div>
+                    <dt className="font-semibold text-slate-700">Created</dt>
+                    <dd>{formatDate(activeItem.createdAt)}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-slate-700">By</dt>
+                    <dd>{activeItem.createdBy}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-slate-700">Source</dt>
+                    <dd>{activeItem.sourceLabel || activeItem.createdFrom}</dd>
+                  </div>
+                </dl>
               </div>
-              <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                <div>
-                  <dt className="font-semibold text-slate-700">Created</dt>
-                  <dd>{formatDate(activeItem.createdAt)}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold text-slate-700">By</dt>
-                  <dd>{activeItem.createdBy}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold text-slate-700">Source</dt>
-                  <dd>{activeItem.createdFrom}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold text-slate-700">Queue</dt>
-                  <dd>
-                    {boundedActiveIndex + 1} of {items.length}
-                  </dd>
-                </div>
-              </dl>
-            </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto pt-4">
-              {activeItem.type === "escalation" ? (
-                <EscalationReview
-                  escalation={activeItem.escalation}
-                  onResolve={() => resolveEscalation(activeItem.escalation.id)}
-                />
-              ) : (
-                <ClauseReview
-                  clause={activeItem.clause}
-                  draft={draftFor(activeItem.clause)}
-                  updateDraft={updateDraft}
-                  onSave={() => save(activeItem.clause.clause_id)}
-                  onApprove={() => approve(activeItem.clause.clause_id)}
-                />
-              )}
-            </div>
-          </section>
+              <div className="min-h-0 flex-1 overflow-y-auto pt-4">
+                {activeItem.type === "escalation" ? (
+                  <EscalationReview
+                    escalation={activeItem.escalation}
+                    onResolve={() => resolveEscalation(activeItem.escalation.id)}
+                  />
+                ) : (
+                  <ClauseReview
+                    clause={activeItem.clause}
+                    draft={draftFor(activeItem.clause)}
+                    updateDraft={updateDraft}
+                    onSave={() => save(activeItem.clause.clause_id)}
+                    onApprove={() => approve(activeItem.clause.clause_id)}
+                  />
+                )}
+              </div>
+            </section>
+          </div>
         )}
       </div>
     </main>
+  );
+}
+
+function AttentionDashboard({
+  items,
+  activeIndex,
+  stats,
+  onSelect,
+}: {
+  items: ReviewItem[];
+  activeIndex: number;
+  stats: {
+    total: number;
+    clausesPending: number;
+    escalations: number;
+    playbooks: number;
+    counterparties: number;
+  };
+  onSelect: (index: number) => void;
+}) {
+  const cards = [
+    { label: "Attention items", value: stats.total },
+    { label: "Clauses", value: stats.clausesPending },
+    { label: "Escalations", value: stats.escalations },
+    { label: "Playbooks", value: stats.playbooks },
+    { label: "Counterparties", value: stats.counterparties },
+  ];
+
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {cards.map((card) => (
+          <div key={card.label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+            <div className="text-2xl font-semibold text-slate-900">{card.value}</div>
+            <div className="text-xs font-semibold text-slate-500">{card.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 max-h-52 overflow-y-auto rounded-lg border border-slate-100">
+        <table className="w-full min-w-[920px] border-collapse text-left text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-500">
+            <tr>
+              <th className="px-3 py-2">Item</th>
+              <th className="px-3 py-2">Playbook</th>
+              <th className="px-3 py-2">Counterparty</th>
+              <th className="px-3 py-2">Source</th>
+              <th className="px-3 py-2">By</th>
+              <th className="px-3 py-2">Created</th>
+              <th className="px-3 py-2">Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, index) => (
+              <tr
+                key={item.id}
+                onClick={() => onSelect(index)}
+                className={`cursor-pointer border-t border-slate-100 transition-colors ${
+                  index === activeIndex
+                    ? "bg-siemens-pale/70 text-siemens-dark"
+                    : "hover:bg-slate-50"
+                }`}
+              >
+                <td className="max-w-[220px] truncate px-3 py-2 font-semibold">{item.title}</td>
+                <td className="max-w-[180px] truncate px-3 py-2">{item.playbookName}</td>
+                <td className="max-w-[160px] truncate px-3 py-2">{item.counterparty}</td>
+                <td className="max-w-[220px] truncate px-3 py-2">{item.sourceLabel}</td>
+                <td className="max-w-[140px] truncate px-3 py-2">{item.createdBy}</td>
+                <td className="whitespace-nowrap px-3 py-2">{formatDate(item.createdAt)}</td>
+                <td className="max-w-[160px] truncate px-3 py-2">{item.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -454,19 +612,8 @@ function ClauseReview({
 }) {
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
-        <span
-          className={`rounded-full border px-2 py-1 ${
-            clause.low_confidence
-              ? "border-red-200 bg-red-50 text-red-700"
-              : "border-emerald-200 bg-emerald-50 text-emerald-700"
-          }`}
-        >
-          {clause.low_confidence ? "Low Confidence" : "Ok"}
-        </span>
-        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">
-          v{clause.meta?.version ?? 1}
-        </span>
+      <div className="mb-4 text-xs font-semibold text-slate-500">
+        Version {clause.meta?.version ?? 1}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

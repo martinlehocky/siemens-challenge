@@ -1427,7 +1427,10 @@ fn normalize_playbook_value(value: &mut Value) {
     normalize_playbook_value_with_created_at(value, None);
 }
 
-fn normalize_playbook_value_with_created_at(value: &mut Value, fallback_created_at: Option<String>) {
+fn normalize_playbook_value_with_created_at(
+    value: &mut Value,
+    fallback_created_at: Option<String>,
+) {
     match value {
         Value::Object(_) => {
             let mut wrapped = Value::Array(vec![value.take()]);
@@ -2319,6 +2322,72 @@ mod tests {
         assert_eq!(
             clause["meta"]["review_status"],
             Value::String("pending".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_by"],
+            Value::String("Legal Counsel".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_from"],
+            Value::String("playbook_ingest".to_string())
+        );
+    }
+
+    #[test]
+    fn normalize_clause_backfills_audit_metadata_from_existing_values() {
+        let mut clause = complete_clause();
+        clause["meta"]["approved_by"] = Value::String("Senior Legal".to_string());
+        clause["history"] = Value::Array(vec![json!({
+            "timestamp": "2026-04-25T20:00:00Z",
+            "approved_by": "Senior Legal"
+        })]);
+
+        normalize_clause_with_created_at(&mut clause, Some("2026-04-24T20:00:00Z"));
+
+        assert_eq!(
+            clause["meta"]["created_at"],
+            Value::String("2026-04-25T20:00:00Z".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_by"],
+            Value::String("Senior Legal".to_string())
+        );
+        assert_eq!(clause["source_files"], Value::Array(Vec::new()));
+    }
+
+    #[test]
+    fn stamp_uploaded_playbook_preserves_source_metadata() {
+        let mut playbook = Value::Array(vec![complete_clause()]);
+        let mut existing_ids = HashSet::new();
+
+        stamp_uploaded_playbook(
+            &mut playbook,
+            "globex-playbook",
+            "Globex Playbook",
+            "opposite_party",
+            "Globex GmbH",
+            "General Commercial",
+            "2026-04-25T21:00:00Z",
+            &["Globex NDA.pdf".to_string()],
+            &mut existing_ids,
+        );
+
+        let clause = &playbook[0];
+        assert_eq!(
+            clause["playbook_name"],
+            Value::String("Globex Playbook".to_string())
+        );
+        assert_eq!(
+            clause["source_files"],
+            Value::Array(vec![Value::String("Globex NDA.pdf".to_string())])
+        );
+        assert_eq!(
+            clause["meta"]["created_at"],
+            Value::String("2026-04-25T21:00:00Z".to_string())
+        );
+        assert_eq!(
+            clause["meta"]["created_from"],
+            Value::String("playbook_ingest".to_string())
         );
     }
 

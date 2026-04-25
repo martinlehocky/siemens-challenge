@@ -3593,6 +3593,7 @@ async fn build_playbook_json_with_openai(
         .bearer_auth(api_key)
         .json(&json!({
             "model": model,
+            "reasoning": { "effort": "low" },
             "input": prompt,
         }))
         .send()

@@ -704,6 +704,7 @@ async fn call_openai_tabular_model(
         .bearer_auth(api_key)
         .json(&json!({
             "model": model,
+            "reasoning": { "effort": "low" },
             "input": prompt,
         }))
         .send()

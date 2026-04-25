@@ -301,6 +301,24 @@ button:focus-visible {
   cursor: not-allowed;
 }
 
+.danger-button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--red);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 800;
+}
+
+.danger-button:disabled {
+  opacity: 0.62;
+  cursor: wait;
+}
+
 .primary-button:hover {
   background: var(--siemens-dark);
 }
@@ -409,6 +427,16 @@ button:focus-visible {
   font-weight: 700;
 }
 
+.action-row button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.escalation-form {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
 .grounding {
   color: var(--muted);
   font-size: 12px;
@@ -503,6 +531,12 @@ button:focus-visible {
   border-color: #ffd2c7;
 }
 
+.alert.subtle {
+  color: var(--muted);
+  background: #f8fafc;
+  border-color: var(--line);
+}
+
 .top-notice {
   margin: 12px 14px 0;
 }
@@ -544,6 +578,12 @@ button:focus-visible {
   gap: 8px;
 }
 
+.filter-grid,
+.filter-stack {
+  display: grid;
+  gap: 8px;
+}
+
 .session-line {
   display: flex;
   justify-content: space-between;
@@ -555,6 +595,11 @@ button:focus-visible {
 .review-list {
   display: grid;
   gap: 8px;
+}
+
+.clause-layout {
+  display: grid;
+  gap: 10px;
 }
 
 .review-row {
@@ -572,6 +617,34 @@ button:focus-visible {
 .review-row.active {
   border-color: #9bdada;
   background: var(--siemens-pale);
+}
+
+.clause-row {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  display: grid;
+  gap: 5px;
+  padding: 11px;
+  text-align: left;
+}
+
+.clause-row.active {
+  border-color: #9bdada;
+  background: var(--siemens-pale);
+}
+
+.clause-row-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.clause-row-preview {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .review-row-title {
@@ -666,6 +739,29 @@ button:focus-visible {
   line-height: 1.35;
 }
 
+.meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta-pills span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: var(--muted);
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.playbook-context {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
 .empty-state {
   border: 1px dashed #b8c5d1;
   border-radius: 8px;
@@ -682,6 +778,10 @@ button:focus-visible {
 @media (min-width: 420px) {
   .filter-row {
     grid-template-columns: 1fr 140px;
+  }
+
+  .filter-grid {
+    grid-template-columns: 1fr 130px 130px;
   }
 }
 

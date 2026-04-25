@@ -1,5 +1,10 @@
 export type Audience = "business" | "lawyer";
 
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface QuestionResponse {
   answer: string;
   grounding: string[];
@@ -11,32 +16,45 @@ export interface QuestionResponse {
 }
 
 export interface PlaybookClause {
-  id: string;
-  title: string;
-  whyItMatters: string;
-  watchFor: string;
-  preferred: string;
-  fallback: string;
-  redLine: string;
-  escalationTrigger: string;
-  rawExcerpt: string;
+  clause_id: string;
+  original_clause_id?: string;
+  name: string;
+  clause_type?: string;
+  law_type?: string;
+  playbook_id?: string;
+  playbook_name?: string;
+  party_name?: string;
+  positions?: {
+    preferred?: string;
+    fallback_1?: string;
+    fallback_2?: string;
+  };
+  red_line?: string;
+  escalation_trigger?: string;
+  always_escalate?: boolean;
+  keywords?: string[];
+  raw_source_segment?: string;
+  meta?: {
+    version?: number;
+    review_status?: string;
+  };
 }
 
-export interface StructuredPlaybook {
-  source: string;
-  updatedAt: string;
-  clauses: PlaybookClause[];
-}
-
-export interface FeedbackResponse {
+export interface PlaybookSummary {
   id: string;
-  status: string;
+  name: string;
+  playbook_type: string;
+  party_name: string;
+  law_type?: string;
+  clause_count: number;
 }
 
 export interface TabularReviewSession {
   session_id: string;
   created_at: string;
   status: string;
+  uploaded_by_role?: "business" | "lawyer";
+  escalation_id?: string | null;
   playbook_hash: string;
   playbook_clause_count: number;
   contracts: TabularReviewContract[];
@@ -75,4 +93,14 @@ export interface TabularReviewMetrics {
   average_deviation: number;
   red_line_breaches: number;
   fallback_rows: number;
+}
+
+export interface CreateEscalationResponse {
+  item: {
+    id: string;
+    status: string;
+  };
+  notification_result?: {
+    status?: string;
+  };
 }

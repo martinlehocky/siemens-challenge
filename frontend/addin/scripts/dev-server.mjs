@@ -47,7 +47,7 @@ server.on("error", (error) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Livebook add-in dev server: https://localhost:${port}/taskpane.html?office=mock`);
+  console.log(`Livebook add-in dev server: https://localhost:${port}/taskpane.html`);
   console.log(`Proxying /api to ${backendUrl.origin}`);
 });
 

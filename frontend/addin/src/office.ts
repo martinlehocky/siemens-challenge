@@ -1,35 +1,18 @@
-const mockSelection =
-  "The Receiving Party shall treat all information exchanged under this NDA as confidential, whether or not marked as confidential.";
-
-const mockDocument = [
-  "Counterparty: Hartstem Ltd.",
-  "Mutual Non-Disclosure Agreement",
-  "The Receiving Party shall treat all information exchanged under this NDA as confidential, whether or not marked as confidential.",
-  "The Receiving Party may disclose Confidential Information to affiliates only with prior written consent.",
-  "Upon request, the Receiving Party must destroy all copies including backups and provide a signed certificate.",
-  "Any contractual penalty shall be capped at EUR 75,000 per breach and EUR 225,000 in aggregate.",
-  "The confidentiality obligations continue for three years.",
-].join("\n\n");
-
-export function isMockOffice() {
-  const params = new URLSearchParams(window.location.search);
-  return (
-    params.get("office") === "mock" ||
-    typeof Office === "undefined" ||
-    typeof Word === "undefined"
-  );
+export function isWordHost() {
+  return typeof Office !== "undefined" && typeof Word !== "undefined";
 }
 
 export async function initializeOffice() {
-  if (isMockOffice()) return;
+  if (!isWordHost()) return false;
 
   await new Promise<void>((resolve) => {
     Office.onReady(() => resolve());
   });
+  return isWordHost();
 }
 
 export async function readSelectedText() {
-  if (isMockOffice()) return mockSelection;
+  ensureWordHost();
 
   return Word.run(async (context) => {
     const range = context.document.getSelection();
@@ -41,7 +24,7 @@ export async function readSelectedText() {
 }
 
 export async function readDocumentText() {
-  if (isMockOffice()) return mockDocument;
+  ensureWordHost();
 
   return Word.run(async (context) => {
     const body = context.document.body;
@@ -53,16 +36,19 @@ export async function readDocumentText() {
 }
 
 export async function insertTextAfterSelection(text: string) {
-  if (isMockOffice()) {
-    window.localStorage.setItem("livebook:lastInsertedText", text);
-    return;
-  }
+  ensureWordHost();
 
   await Word.run(async (context) => {
     const range = context.document.getSelection();
     range.insertText(`\n${text}\n`, Word.InsertLocation.after);
     await context.sync();
   });
+}
+
+function ensureWordHost() {
+  if (!isWordHost()) {
+    throw new Error("Open Livebook from Microsoft Word to read or write document content.");
+  }
 }
 
 function readOoxml(source: unknown): { value: string } | null {

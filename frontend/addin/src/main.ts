@@ -1,21 +1,23 @@
 import {
   applyReviewInsights,
   askLivebook,
-  loadStructuredPlaybook,
+  createEscalation,
+  listReviewSessions,
+  loadPlaybookClause,
+  loadPlaybookData,
   reviewContractText,
-  submitFeedback,
 } from "./api";
 import {
   initializeOffice,
   insertTextAfterSelection,
-  isMockOffice,
   readDocumentText,
   readSelectedText,
 } from "./office";
 import type {
+  ChatTurn,
   PlaybookClause,
+  PlaybookSummary,
   QuestionResponse,
-  StructuredPlaybook,
   TabularReviewRow,
   TabularReviewSession,
 } from "./types";
@@ -26,6 +28,7 @@ type ContractSource = "selection" | "document";
 
 interface State {
   ready: boolean;
+  wordAvailable: boolean;
   activeTab: Tab;
   selectedText: string;
   contractText: string;
@@ -33,16 +36,28 @@ interface State {
   question: string;
   answer: QuestionResponse | null;
   askStatus: Status;
-  structured: StructuredPlaybook | null;
+  chatHistory: ChatTurn[];
+  escalationReason: string;
+  escalationStatus: Status;
+  escalationNotice: string;
+  playbookClauses: PlaybookClause[];
+  playbooks: PlaybookSummary[];
+  selectedClauseId: string | null;
+  selectedClause: PlaybookClause | null;
   playbookStatus: Status;
-  search: string;
+  playbookSearch: string;
+  activePlaybookId: string;
+  activeLawType: string;
+  activePartyName: string;
+  activeClauseType: string;
+  reviewSessions: TabularReviewSession[];
   reviewSession: TabularReviewSession | null;
   reviewStatus: Status;
   selectedRowId: string | null;
+  selectedReviewClause: PlaybookClause | null;
+  reviewSearch: string;
   outcomeFilter: string;
-  insight: string;
-  feedbackStatus: Status;
-  feedbackTicket: string;
+  confidenceFilter: string;
   applyStatus: Status;
   notice: string;
   error: string;
@@ -52,35 +67,51 @@ const root = document.getElementById("root");
 
 const state: State = {
   ready: false,
+  wordAvailable: false,
   activeTab: "review",
   selectedText: "",
   contractText: "",
   contractSource: "document",
-  question: "Does this wording trigger an NDA playbook red line?",
+  question: "",
   answer: null,
   askStatus: "idle",
-  structured: null,
+  chatHistory: [],
+  escalationReason: "",
+  escalationStatus: "idle",
+  escalationNotice: "",
+  playbookClauses: [],
+  playbooks: [],
+  selectedClauseId: null,
+  selectedClause: null,
   playbookStatus: "idle",
-  search: "",
+  playbookSearch: "",
+  activePlaybookId: "all",
+  activeLawType: "all",
+  activePartyName: "all",
+  activeClauseType: "all",
+  reviewSessions: [],
   reviewSession: null,
   reviewStatus: "idle",
   selectedRowId: null,
+  selectedReviewClause: null,
+  reviewSearch: "",
   outcomeFilter: "all",
-  insight: "Counterparty accepted a fallback position that should be added to negotiation history.",
-  feedbackStatus: "idle",
-  feedbackTicket: "",
+  confidenceFilter: "all",
   applyStatus: "idle",
   notice: "",
   error: "",
 };
 
 initializeOffice()
-  .then(() => {
+  .then((available) => {
     state.ready = true;
+    state.wordAvailable = available;
     render();
+    void handleRefreshSessions(true);
   })
   .catch((error: Error) => {
     state.ready = true;
+    state.wordAvailable = false;
     state.error = error.message;
     render();
   });
@@ -89,16 +120,14 @@ render();
 
 function render() {
   if (!root) return;
-  const mockMode = isMockOffice();
   root.innerHTML = `
     <div class="app-shell">
       <header class="app-header">
         <div class="brand-mark" aria-hidden="true">${icon("file")}</div>
         <div>
           <p class="eyebrow">Siemens Livebook</p>
-          <h1>Contract review</h1>
+          <h1>Word add-in</h1>
         </div>
-        <span class="runtime-pill">${mockMode ? "Mock" : state.ready ? "Word" : "Loading"}</span>
       </header>
       <nav class="tabs" aria-label="Livebook modes">
         ${tabButton("review", "Review", "check")}
@@ -106,6 +135,11 @@ function render() {
         ${tabButton("playbook", "Playbook", "book")}
         ${tabButton("evolve", "Evolve", "branch")}
       </nav>
+      ${
+        state.ready && !state.wordAvailable
+          ? `<div class="alert subtle" role="status">${icon("document")}<span>Document actions are available when this pane is opened from Microsoft Word.</span></div>`
+          : ""
+      }
       ${state.error ? `<div class="alert" role="alert">${icon("alert")}<span>${escapeHtml(state.error)}</span></div>` : ""}
       ${state.notice ? `<div class="success-box top-notice">${icon("success")}<span>${escapeHtml(state.notice)}</span></div>` : ""}
       <main>${panelHtml()}</main>
@@ -138,10 +172,13 @@ function reviewPanel() {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Compare</p>
-          <h2>Word contract vs. playbook</h2>
+          <p class="eyebrow">Tabular Review</p>
+          <h2>Compare Word content</h2>
         </div>
         <div class="toolbar">
+          <button class="icon-button" type="button" data-action="refresh-sessions" title="Refresh sessions">
+            ${icon("refresh")}
+          </button>
           <button class="icon-button" type="button" data-action="read-selection" title="Read selected text">
             ${icon("clipboard")}
           </button>
@@ -156,39 +193,59 @@ function reviewPanel() {
           <span>${state.contractSource === "selection" ? "Selection" : "Document"}</span>
           <strong>${wordCount(state.contractText)} words</strong>
         </div>
-        <p>${escapeHtml(previewText(state.contractText || "Read the full Word document or a selected clause before running the comparison."))}</p>
+        <p>${escapeHtml(previewText(state.contractText || "Read the Word document or selected text before running a review."))}</p>
       </div>
 
       <button class="primary-button" type="button" data-action="review-contract" ${state.reviewStatus === "loading" ? "disabled" : ""}>
         ${state.reviewStatus === "loading" ? icon("loader", "spin") : icon("scan")}
-        Run contract review
+        Run review
       </button>
 
       ${session ? metricsHtml(session) : ""}
+      ${state.reviewSessions.length > 0 ? sessionSelectHtml() : ""}
 
       ${
         session
           ? `
-            <div class="filter-row">
-              <input class="search-input" id="search" value="${escapeAttr(state.search)}" placeholder="Search clause, counterparty, evidence..." />
+            <div class="filter-grid">
+              <input class="search-input" id="reviewSearch" value="${escapeAttr(state.reviewSearch)}" placeholder="Search contract, counterparty, clause, evidence..." />
               <select id="outcomeFilter" class="select-input">
-                ${outcomeOption("all", "All outcomes")}
-                ${outcomeOption("preferred", "Preferred")}
-                ${outcomeOption("fallback_1", "Fallback 1")}
-                ${outcomeOption("fallback_2", "Fallback 2")}
-                ${outcomeOption("red_line_breached", "Red Line")}
+                ${option("all", "All outcomes", state.outcomeFilter)}
+                ${option("preferred", "Preferred", state.outcomeFilter)}
+                ${option("fallback_1", "Fallback 1", state.outcomeFilter)}
+                ${option("fallback_2", "Fallback 2", state.outcomeFilter)}
+                ${option("red_line_breached", "Red Line", state.outcomeFilter)}
+              </select>
+              <select id="confidenceFilter" class="select-input">
+                ${option("all", "All confidence", state.confidenceFilter)}
+                ${option("high", "High", state.confidenceFilter)}
+                ${option("medium", "Medium", state.confidenceFilter)}
+                ${option("low", "Low", state.confidenceFilter)}
               </select>
             </div>
             <div class="session-line">
               <span>${escapeHtml(session.contracts[0]?.counterparty ?? "Unknown counterparty")}</span>
-              <span>${rows.length} reviewed rows</span>
+              <span>${rows.length} rows</span>
             </div>
             <div class="review-list">${rows.map(reviewRowCard).join("")}</div>
             ${selectedRow ? reviewDetail(selectedRow) : ""}
           `
-          : `<div class="empty-state">${icon("scan")}<span>Run a review to see red lines, fallbacks, evidence, and escalation risk.</span></div>`
+          : `<div class="empty-state">${icon("scan")}<span>No review session selected.</span></div>`
       }
     </section>
+  `;
+}
+
+function sessionSelectHtml() {
+  return `
+    <select id="reviewSession" class="select-input">
+      ${state.reviewSessions
+        .map((session) => {
+          const label = `${new Date(session.created_at).toLocaleString()} - ${session.metrics.contract_count} contracts`;
+          return option(session.session_id, label, state.reviewSession?.session_id ?? "");
+        })
+        .join("")}
+    </select>
   `;
 }
 
@@ -197,20 +254,20 @@ function askPanel() {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Talk</p>
-          <h2>Ask the playbook</h2>
+          <p class="eyebrow">Livebook Chat</p>
+          <h2>Ask about the contract</h2>
         </div>
         <button class="icon-button" type="button" data-action="read-selection" title="Read Word selection">
           ${icon("clipboard")}
         </button>
       </div>
       <div class="selection-box">
-        <span>Selected text</span>
-        <p>${escapeHtml(state.selectedText || "Read a Word selection or use mock mode to load sample NDA wording.")}</p>
+        <span>Word context</span>
+        <p>${escapeHtml(state.selectedText || state.contractText || "No Word context loaded.")}</p>
       </div>
       <form class="question-form" data-form="ask">
         <label for="question">Question</label>
-        <textarea id="question" rows="4">${escapeHtml(state.question)}</textarea>
+        <textarea id="question" rows="4" placeholder="Ask about contract rules, clauses, or playbook positions...">${escapeHtml(state.question)}</textarea>
         <button class="primary-button" type="submit" ${state.askStatus === "loading" ? "disabled" : ""}>
           ${state.askStatus === "loading" ? icon("loader", "spin") : icon("send")}
           Ask Livebook
@@ -222,6 +279,7 @@ function askPanel() {
 }
 
 function answerCard(answer: QuestionResponse) {
+  const canInsertClause = Boolean(answer.suggestedClause?.trim());
   return `
     <article class="answer-card ${answer.escalationRequired ? "escalation" : ""}">
       ${
@@ -238,8 +296,23 @@ function answerCard(answer: QuestionResponse) {
       ${answer.nextAction ? `<div class="next-action">${escapeHtml(answer.nextAction)}</div>` : ""}
       <div class="action-row">
         <button type="button" data-action="insert-answer">${icon("plus")}Insert answer</button>
-        <button type="button" data-action="insert-clause">${icon("plus")}Insert clause</button>
+        <button type="button" data-action="insert-clause" ${canInsertClause ? "" : "disabled"}>${icon("plus")}Insert clause</button>
       </div>
+      ${
+        answer.escalationRequired
+          ? `
+            <form class="question-form escalation-form" data-form="escalation">
+              <label for="escalationReason">Reason</label>
+              <textarea id="escalationReason" rows="3" placeholder="Why should Legal Counsel review this?">${escapeHtml(state.escalationReason)}</textarea>
+              <button class="danger-button" type="submit" ${state.escalationStatus === "loading" ? "disabled" : ""}>
+                ${state.escalationStatus === "loading" ? icon("loader", "spin") : icon("alert")}
+                Escalate
+              </button>
+            </form>
+          `
+          : ""
+      }
+      ${state.escalationNotice ? `<div class="success-box">${icon("success")}<span>${escapeHtml(state.escalationNotice)}</span></div>` : ""}
       ${groundingHtml(answer.grounding)}
     </article>
   `;
@@ -247,75 +320,120 @@ function answerCard(answer: QuestionResponse) {
 
 function playbookPanel() {
   const clauses = filteredClauses();
-  const source = state.structured?.source ? ` from ${escapeHtml(state.structured.source)}` : "";
+  const selectedClause =
+    state.selectedClause ??
+    clauses.find((clause) => clause.clause_id === state.selectedClauseId) ??
+    null;
   return `
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Think</p>
-          <h2>Structured playbook</h2>
+          <p class="eyebrow">Playbook Rules</p>
+          <h2>Approved fields</h2>
         </div>
-        <button class="icon-button" type="button" data-action="load-structured" title="Reload structured playbook">
-          ${icon("refresh")}
+        <button class="icon-button" type="button" data-action="load-playbook" title="Reload playbook">
+          ${state.playbookStatus === "loading" ? icon("loader", "spin") : icon("refresh")}
         </button>
       </div>
-      <input class="search-input" id="search" value="${escapeAttr(state.search)}" placeholder="Search clauses, fallbacks, red lines" />
-      <div class="meta-line">${state.playbookStatus === "loading" ? "Loading playbook..." : `${clauses.length} clauses${source}`}</div>
-      <div class="clause-list">${clauses.map(clauseCard).join("")}</div>
+      <div class="filter-stack">
+        <input class="search-input" id="playbookSearch" value="${escapeAttr(state.playbookSearch)}" placeholder="Search clauses, positions, red lines, keywords..." />
+        <select id="activePlaybookId" class="select-input">
+          ${option("all", "All playbooks", state.activePlaybookId)}
+          ${state.playbooks.map((playbook) => option(playbook.id, `${playbook.name} (${playbook.law_type ?? "General Commercial"})`, state.activePlaybookId)).join("")}
+        </select>
+        <select id="activeLawType" class="select-input">
+          ${option("all", "All Siemens law domains", state.activeLawType)}
+          ${unique(state.playbookClauses.map((clause) => clause.law_type)).map((value) => option(value, value, state.activeLawType)).join("")}
+        </select>
+        <select id="activePartyName" class="select-input">
+          ${option("all", "All opposite parties", state.activePartyName)}
+          ${unique(state.playbookClauses.map((clause) => clause.party_name)).map((value) => option(value, value, state.activePartyName)).join("")}
+        </select>
+        <select id="activeClauseType" class="select-input">
+          ${option("all", "All clause types", state.activeClauseType)}
+          ${unique(state.playbookClauses.map((clause) => clause.clause_type || clause.name)).map((value) => option(value, value, state.activeClauseType)).join("")}
+        </select>
+      </div>
+      <div class="meta-line">${state.playbookStatus === "loading" ? "Loading playbooks..." : `${clauses.length} of ${state.playbookClauses.length} clauses`}</div>
+      ${
+        state.playbookStatus === "idle"
+          ? `<button class="secondary-button" type="button" data-action="load-playbook">${icon("refresh")}Load playbook</button>`
+          : ""
+      }
+      <div class="clause-layout">
+        <div class="clause-list">${clauses.map(clauseCard).join("")}</div>
+        ${selectedClause ? clauseDetail(selectedClause) : ""}
+      </div>
     </section>
   `;
 }
 
 function clauseCard(clause: PlaybookClause) {
+  const selected = clause.clause_id === state.selectedClauseId;
   return `
-    <article class="clause-card">
-      <div class="clause-header"><span>${escapeHtml(clause.id)}</span><h3>${escapeHtml(clause.title)}</h3></div>
-      ${field("Why it matters", clause.whyItMatters)}
-      ${field("Preferred", clause.preferred, "green")}
-      ${field("Fallback", clause.fallback, "amber")}
-      ${field("Red line", clause.redLine, "red")}
-      ${field("Escalation", clause.escalationTrigger)}
+    <button type="button" class="clause-row ${selected ? "active" : ""}" data-clause="${escapeAttr(clause.clause_id)}">
+      <span class="clause-row-title">${escapeHtml(clause.name)}</span>
+      <span class="clause-row-preview">${escapeHtml(clause.positions?.preferred ?? "No preferred position")}</span>
+      <span class="review-row-meta">${escapeHtml(clause.original_clause_id ?? clause.clause_id)} · ${escapeHtml(clause.clause_type ?? "General")}</span>
+    </button>
+  `;
+}
+
+function clauseDetail(clause: PlaybookClause) {
+  return `
+    <article class="detail-card">
+      <div class="detail-header">
+        <div>
+          <p class="eyebrow">${escapeHtml(clause.original_clause_id ?? clause.clause_id)} · v${escapeHtml(String(clause.meta?.version ?? 1))}</p>
+          <h3>${escapeHtml(clause.name)}</h3>
+        </div>
+      </div>
+      <div class="meta-pills">
+        <span>${escapeHtml(clause.playbook_name ?? "Default Playbook")}</span>
+        <span>${escapeHtml(clause.law_type ?? "General Commercial")}</span>
+        <span>${escapeHtml(clause.party_name ?? "Opposite party")}</span>
+      </div>
+      ${detailBlock("Preferred", clause.positions?.preferred ?? "Not set")}
+      ${detailBlock("Fallback 1", clause.positions?.fallback_1 ?? "Not set")}
+      ${detailBlock("Fallback 2", clause.positions?.fallback_2 ?? "Not set")}
+      ${detailBlock("Red line", clause.red_line ?? "Not set")}
+      ${detailBlock("Escalation", clause.escalation_trigger ?? "Not set")}
+      ${clause.raw_source_segment ? detailBlock("Source excerpt", clause.raw_source_segment) : ""}
     </article>
   `;
 }
 
 function evolvePanel() {
   const row = currentRow();
-  const proposedUpdate = buildProposedUpdate(state.insight, state.contractText, row);
+  const session = state.reviewSession;
   return `
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Grow</p>
-          <h2>Capture negotiation insight</h2>
+          <p class="eyebrow">Evolve</p>
+          <h2>Generate suggestions</h2>
         </div>
-        <button class="icon-button" type="button" data-action="read-selection" title="Read Word selection">
-          ${icon("clipboard")}
+        <button class="icon-button" type="button" data-action="refresh-sessions" title="Refresh sessions">
+          ${icon("refresh")}
         </button>
       </div>
 
       ${
-        state.reviewSession
-          ? `<button class="secondary-button" type="button" data-action="apply-insights" ${state.applyStatus === "loading" || Boolean(state.reviewSession.applied_at) ? "disabled" : ""}>
+        session
+          ? `
+            ${metricsHtml(session)}
+            <button class="secondary-button" type="button" data-action="apply-insights" ${state.applyStatus === "loading" || Boolean(session.applied_at) ? "disabled" : ""}>
               ${state.applyStatus === "loading" ? icon("loader", "spin") : icon("branch")}
-              ${state.reviewSession.applied_at ? "Insights already applied" : "Apply review insights"}
-            </button>`
-          : `<div class="empty-state">${icon("scan")}<span>Run a contract review first to create evidence-backed insights.</span></div>`
+              ${session.applied_at ? "Suggestions generated" : "Generate suggestions"}
+            </button>
+            ${
+              row
+                ? `<article class="detail-card">${detailBlock("Evidence", row.evidence)}${detailBlock("Rationale", row.rationale)}</article>`
+                : ""
+            }
+          `
+          : `<div class="empty-state">${icon("scan")}<span>Run or select a review session first.</span></div>`
       }
-
-      <form class="question-form" data-form="feedback">
-        <label for="insight">Negotiation insight</label>
-        <textarea id="insight" rows="5">${escapeHtml(state.insight)}</textarea>
-        <div class="proposal-box">
-          <span>Proposed playbook update</span>
-          <p>${escapeHtml(proposedUpdate)}</p>
-        </div>
-        <button class="primary-button" type="submit" ${state.feedbackStatus === "loading" ? "disabled" : ""}>
-          ${state.feedbackStatus === "loading" ? icon("loader", "spin") : icon("branch")}
-          Create lawyer ticket
-        </button>
-      </form>
-      ${state.feedbackTicket ? `<div class="success-box">${icon("success")}<span>${escapeHtml(state.feedbackTicket)}</span></div>` : ""}
     </section>
   `;
 }
@@ -323,10 +441,11 @@ function evolvePanel() {
 function metricsHtml(session: TabularReviewSession) {
   return `
     <dl class="metric-grid">
-      ${metric("Clauses", session.metrics.matched_clause_count)}
-      ${metric("Avg dev", session.metrics.average_deviation.toFixed(2))}
+      ${metric("Contracts", session.metrics.contract_count)}
+      ${metric("Rows", session.metrics.matched_clause_count)}
+      ${metric("Avg Dev", session.metrics.average_deviation.toFixed(2))}
       ${metric("Fallbacks", session.metrics.fallback_rows)}
-      ${metric("Red lines", session.metrics.red_line_breaches, session.metrics.red_line_breaches > 0 ? "danger" : "")}
+      ${metric("Red Lines", session.metrics.red_line_breaches, session.metrics.red_line_breaches > 0 ? "danger" : "")}
     </dl>
   `;
 }
@@ -335,8 +454,8 @@ function metric(label: string, value: string | number, tone = "") {
   return `<div class="metric ${tone}"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`;
 }
 
-function outcomeOption(value: string, label: string) {
-  return `<option value="${escapeAttr(value)}" ${state.outcomeFilter === value ? "selected" : ""}>${escapeHtml(label)}</option>`;
+function option(value: string, label: string, currentValue: string) {
+  return `<option value="${escapeAttr(value)}" ${currentValue === value ? "selected" : ""}>${escapeHtml(label)}</option>`;
 }
 
 function reviewRowCard(row: TabularReviewRow) {
@@ -345,12 +464,14 @@ function reviewRowCard(row: TabularReviewRow) {
     <button type="button" class="review-row ${selected ? "active" : ""}" data-row="${escapeAttr(row.row_id)}">
       <span class="outcome-pill ${toneForOutcome(row.outcome)}">${escapeHtml(formatLabel(row.outcome))}</span>
       <span class="review-row-title">${escapeHtml(row.clause_name)}</span>
-      <span class="review-row-meta">${escapeHtml(row.clause_id)} · ${escapeHtml(formatLabel(row.confidence))}</span>
+      <span class="review-row-meta">${escapeHtml(row.file_name)} · ${escapeHtml(formatLabel(row.confidence))} · ${row.applied ? "Applied" : "Not applied"}</span>
     </button>
   `;
 }
 
 function reviewDetail(row: TabularReviewRow) {
+  const clause =
+    state.selectedReviewClause?.clause_id === row.clause_id ? state.selectedReviewClause : null;
   return `
     <article class="detail-card">
       <div class="detail-header">
@@ -360,13 +481,25 @@ function reviewDetail(row: TabularReviewRow) {
         </div>
         <span class="outcome-pill ${toneForOutcome(row.outcome)}">${escapeHtml(formatLabel(row.outcome))}</span>
       </div>
-      ${detailBlock("Contract evidence", row.evidence)}
-      ${detailBlock("Rationale", row.rationale)}
+      ${detailBlock("Contract evidence", row.evidence || "No evidence")}
+      ${detailBlock("Rationale", row.rationale || "No rationale")}
       <div class="detail-grid">
         <div><span>Counterparty</span><strong>${escapeHtml(row.counterparty)}</strong></div>
         <div><span>Confidence</span><strong>${escapeHtml(formatLabel(row.confidence))}</strong></div>
         <div><span>Deviation</span><strong>${row.deviation_score}/3</strong></div>
       </div>
+      ${
+        clause
+          ? `<div class="playbook-context">
+              <h3>Playbook Context</h3>
+              ${detailBlock("Preferred", clause.positions?.preferred ?? "Not set")}
+              ${detailBlock("Fallback 1", clause.positions?.fallback_1 ?? "Not set")}
+              ${detailBlock("Fallback 2", clause.positions?.fallback_2 ?? "Not set")}
+              ${detailBlock("Red line", clause.red_line ?? "Not set")}
+              ${detailBlock("Escalation", clause.escalation_trigger ?? "Not set")}
+            </div>`
+          : ""
+      }
     </article>
   `;
 }
@@ -375,7 +508,7 @@ function detailBlock(title: string, body: string) {
   return `
     <div class="detail-block">
       <span>${escapeHtml(title)}</span>
-      <p>${escapeHtml(body || "No evidence captured.")}</p>
+      <p>${escapeHtml(body)}</p>
     </div>
   `;
 }
@@ -387,7 +520,12 @@ function bindEvents() {
       state.error = "";
       state.notice = "";
       render();
-      if (state.activeTab === "playbook" && !state.structured) void handleLoadStructured();
+      if (state.activeTab === "playbook" && state.playbookStatus === "idle") {
+        void handleLoadPlaybook();
+      }
+      if ((state.activeTab === "review" || state.activeTab === "evolve") && state.reviewSessions.length === 0) {
+        void handleRefreshSessions(true);
+      }
     });
   });
 
@@ -397,26 +535,68 @@ function bindEvents() {
     void handleAsk();
   });
 
-  document.querySelector<HTMLFormElement>('[data-form="feedback"]')?.addEventListener("submit", (event) => {
+  document.querySelector<HTMLFormElement>('[data-form="escalation"]')?.addEventListener("submit", (event) => {
     event.preventDefault();
-    state.insight = valueOf("insight");
-    void handleSubmitFeedback();
+    state.escalationReason = valueOf("escalationReason");
+    void handleEscalation();
   });
 
-  document.getElementById("search")?.addEventListener("input", (event) => {
-    state.search = (event.target as HTMLInputElement).value;
+  document.getElementById("reviewSearch")?.addEventListener("input", (event) => {
+    state.reviewSearch = (event.target as HTMLInputElement).value;
+    render();
+    void loadClauseForRow(currentRow());
+  });
+
+  document.getElementById("playbookSearch")?.addEventListener("input", (event) => {
+    state.playbookSearch = (event.target as HTMLInputElement).value;
     render();
   });
 
   document.getElementById("outcomeFilter")?.addEventListener("change", (event) => {
     state.outcomeFilter = (event.target as HTMLSelectElement).value;
     render();
+    void loadClauseForRow(currentRow());
+  });
+
+  document.getElementById("confidenceFilter")?.addEventListener("change", (event) => {
+    state.confidenceFilter = (event.target as HTMLSelectElement).value;
+    render();
+    void loadClauseForRow(currentRow());
+  });
+
+  document.getElementById("reviewSession")?.addEventListener("change", (event) => {
+    const sessionId = (event.target as HTMLSelectElement).value;
+    const session = state.reviewSessions.find((item) => item.session_id === sessionId) ?? null;
+    state.reviewSession = session;
+    state.selectedRowId = session?.rows[0]?.row_id ?? null;
+    state.selectedReviewClause = null;
+    render();
+    void loadClauseForRow(currentRow());
+  });
+
+  ["activePlaybookId", "activeLawType", "activePartyName", "activeClauseType"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", (event) => {
+      const value = (event.target as HTMLSelectElement).value;
+      if (id === "activePlaybookId") state.activePlaybookId = value;
+      if (id === "activeLawType") state.activeLawType = value;
+      if (id === "activePartyName") state.activePartyName = value;
+      if (id === "activeClauseType") state.activeClauseType = value;
+      render();
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-row]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selectedRowId = button.dataset.row ?? null;
+      state.selectedReviewClause = null;
       render();
+      void loadClauseForRow(currentRow());
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-clause]").forEach((button) => {
+    button.addEventListener("click", () => {
+      void handleSelectClause(button.dataset.clause ?? "");
     });
   });
 
@@ -426,7 +606,8 @@ function bindEvents() {
       if (action === "read-selection") void handleReadSelection();
       if (action === "read-document") void handleReadDocument();
       if (action === "review-contract") void handleReviewContract();
-      if (action === "load-structured") void handleLoadStructured();
+      if (action === "load-playbook") void handleLoadPlaybook();
+      if (action === "refresh-sessions") void handleRefreshSessions();
       if (action === "apply-insights") void handleApplyInsights();
       if (action === "insert-answer") void handleInsert(state.answer?.answer);
       if (action === "insert-clause") void handleInsert(state.answer?.suggestedClause);
@@ -473,11 +654,12 @@ async function handleReviewContract() {
     state.reviewSession = await reviewContractText({
       contractText: state.contractText,
       fileName: state.contractSource === "selection" ? "Word selection" : "Word document",
-      mockMode: isMockOffice(),
     });
     state.selectedRowId = state.reviewSession.rows[0]?.row_id ?? null;
     state.reviewStatus = "success";
-    state.notice = "Contract review created from Word content.";
+    state.notice = "Review session created.";
+    await handleRefreshSessions(true);
+    await loadClauseForRow(currentRow());
   } catch (error) {
     state.reviewStatus = "error";
     state.error = messageFromError(error);
@@ -490,17 +672,46 @@ async function handleAsk() {
   state.askStatus = "loading";
   state.error = "";
   state.notice = "";
+  state.escalationNotice = "";
   render();
   try {
-    state.answer = await askLivebook({
+    const answer = await askLivebook({
       question: state.question,
       selectedText: state.selectedText || state.contractText || null,
       audience: "business",
-      mockMode: isMockOffice(),
+      history: state.chatHistory,
     });
+    state.answer = answer;
+    state.chatHistory = [
+      ...state.chatHistory,
+      { role: "user", content: state.question },
+      { role: "assistant", content: answer.answer },
+    ].slice(-10);
     state.askStatus = "success";
   } catch (error) {
     state.askStatus = "error";
+    state.error = messageFromError(error);
+  }
+  render();
+}
+
+async function handleEscalation() {
+  if (!state.answer) return;
+  state.escalationStatus = "loading";
+  state.error = "";
+  state.escalationNotice = "";
+  render();
+  try {
+    const response = await createEscalation({
+      question: state.question || "Word add-in answer",
+      answer: state.answer,
+      reason: state.escalationReason,
+    });
+    const notification = response.notification_result?.status ?? "queued";
+    state.escalationNotice = `Queued for review; notification ${notification}.`;
+    state.escalationStatus = "success";
+  } catch (error) {
+    state.escalationStatus = "error";
     state.error = messageFromError(error);
   }
   render();
@@ -519,14 +730,44 @@ async function handleInsert(text: string | null | undefined) {
   render();
 }
 
-async function handleLoadStructured() {
+async function handleRefreshSessions(silent = false) {
+  if (!silent) {
+    state.reviewStatus = "loading";
+    state.error = "";
+    state.notice = "";
+    render();
+  }
+  try {
+    const sessions = await listReviewSessions();
+    state.reviewSessions = [...sessions].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const currentId = state.reviewSession?.session_id;
+    state.reviewSession =
+      state.reviewSessions.find((session) => session.session_id === currentId) ??
+      state.reviewSession ??
+      state.reviewSessions[0] ??
+      null;
+    state.selectedRowId = state.selectedRowId ?? state.reviewSession?.rows[0]?.row_id ?? null;
+    state.reviewStatus = "success";
+    await loadClauseForRow(currentRow());
+  } catch (error) {
+    state.reviewStatus = "error";
+    if (!silent) state.error = messageFromError(error);
+  }
+  render();
+}
+
+async function handleLoadPlaybook() {
   state.playbookStatus = "loading";
   state.error = "";
   state.notice = "";
   render();
   try {
-    state.structured = await loadStructuredPlaybook(isMockOffice());
+    const data = await loadPlaybookData();
+    state.playbookClauses = data.clauses;
+    state.playbooks = data.playbooks;
+    state.selectedClauseId = state.selectedClauseId ?? data.clauses[0]?.clause_id ?? null;
     state.playbookStatus = "success";
+    if (state.selectedClauseId) await handleSelectClause(state.selectedClauseId, false);
   } catch (error) {
     state.playbookStatus = "error";
     state.error = messageFromError(error);
@@ -534,20 +775,22 @@ async function handleLoadStructured() {
   render();
 }
 
+async function handleSelectClause(clauseId: string, shouldRender = true) {
+  if (!clauseId) return;
+  state.selectedClauseId = clauseId;
+  state.selectedClause =
+    state.playbookClauses.find((clause) => clause.clause_id === clauseId) ?? null;
+  if (shouldRender) render();
+  try {
+    state.selectedClause = await loadPlaybookClause(clauseId);
+  } catch {
+    // The list view still contains enough read-only clause detail if the detail endpoint fails.
+  }
+  render();
+}
+
 async function handleApplyInsights() {
   if (!state.reviewSession) return;
-  if (isMockOffice() && state.reviewSession.session_id.startsWith("TR-MOCK")) {
-    state.reviewSession = {
-      ...state.reviewSession,
-      rows: state.reviewSession.rows.map((row) => ({ ...row, applied: true })),
-      applied_at: new Date().toISOString(),
-      status: "insights_applied",
-    };
-    state.notice = "Mock insights applied to negotiation history.";
-    render();
-    return;
-  }
-
   state.applyStatus = "loading";
   state.error = "";
   state.notice = "";
@@ -558,7 +801,8 @@ async function handleApplyInsights() {
       includeLowConfidence: false,
     });
     state.applyStatus = "success";
-    state.notice = "Insights added to negotiation history. Evolve suggestions are ready.";
+    state.notice = "Insights added to negotiation history. Evolve suggestions are ready for review.";
+    await handleRefreshSessions(true);
   } catch (error) {
     state.applyStatus = "error";
     state.error = messageFromError(error);
@@ -566,34 +810,26 @@ async function handleApplyInsights() {
   render();
 }
 
-async function handleSubmitFeedback() {
-  const proposedUpdate = buildProposedUpdate(state.insight, state.contractText, currentRow());
-  state.feedbackStatus = "loading";
-  state.error = "";
-  state.notice = "";
-  render();
+async function loadClauseForRow(row: TabularReviewRow | null) {
+  if (!row) {
+    state.selectedReviewClause = null;
+    return;
+  }
   try {
-    const response = await submitFeedback({
-      question: state.question || "Negotiation insight from Word add-in",
-      selectedText: state.contractText || state.selectedText || null,
-      answer: currentRow()?.rationale ?? state.answer?.answer ?? state.insight,
-      proposedUpdate,
-      mockMode: isMockOffice(),
-    });
-    state.feedbackTicket = `${response.id} is ${response.status}`;
-    state.feedbackStatus = "success";
-  } catch (error) {
-    state.feedbackStatus = "error";
-    state.error = messageFromError(error);
+    state.selectedReviewClause = await loadPlaybookClause(row.clause_id);
+  } catch {
+    state.selectedReviewClause = null;
   }
   render();
 }
 
 function filteredReviewRows() {
   const rows = state.reviewSession?.rows ?? [];
-  const query = state.search.toLowerCase().trim();
+  const query = state.reviewSearch.toLowerCase().trim();
   return rows.filter((row) => {
     const matchesOutcome = state.outcomeFilter === "all" || row.outcome === state.outcomeFilter;
+    const matchesConfidence =
+      state.confidenceFilter === "all" || row.confidence === state.confidenceFilter;
     const matchesSearch =
       !query ||
       [
@@ -601,6 +837,7 @@ function filteredReviewRows() {
         row.file_name,
         row.clause_id,
         row.clause_name,
+        row.clause_type,
         row.outcome,
         row.confidence,
         row.evidence,
@@ -609,7 +846,7 @@ function filteredReviewRows() {
         .join(" ")
         .toLowerCase()
         .includes(query);
-    return matchesOutcome && matchesSearch;
+    return matchesOutcome && matchesConfidence && matchesSearch;
   });
 }
 
@@ -624,24 +861,39 @@ function currentRow() {
 }
 
 function filteredClauses() {
-  const clauses = state.structured?.clauses ?? [];
-  const query = state.search.toLowerCase().trim();
-  if (!query) return clauses;
-  return clauses.filter((clause) =>
-    [clause.id, clause.title, clause.preferred, clause.fallback, clause.redLine]
-      .join(" ")
-      .toLowerCase()
-      .includes(query),
-  );
-}
-
-function field(label: string, value: string, tone = "") {
-  return `
-    <div class="field ${tone}">
-      <span>${escapeHtml(label)}</span>
-      <p>${escapeHtml(value || "No extracted value yet.")}</p>
-    </div>
-  `;
+  const query = state.playbookSearch.toLowerCase().trim();
+  return state.playbookClauses.filter((clause) => {
+    const matchesSearch =
+      !query ||
+      [
+        clause.clause_id,
+        clause.original_clause_id,
+        clause.name,
+        clause.clause_type,
+        clause.law_type,
+        clause.playbook_name,
+        clause.party_name,
+        clause.positions?.preferred,
+        clause.positions?.fallback_1,
+        clause.positions?.fallback_2,
+        clause.red_line,
+        clause.escalation_trigger,
+        ...(clause.keywords ?? []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    const matchesPlaybook =
+      state.activePlaybookId === "all" || clause.playbook_id === state.activePlaybookId;
+    const matchesLawType =
+      state.activeLawType === "all" || clause.law_type === state.activeLawType;
+    const matchesParty =
+      state.activePartyName === "all" || clause.party_name === state.activePartyName;
+    const matchesClauseType =
+      state.activeClauseType === "all" || (clause.clause_type || clause.name) === state.activeClauseType;
+    return matchesSearch && matchesPlaybook && matchesLawType && matchesParty && matchesClauseType;
+  });
 }
 
 function groundingHtml(items: string[]) {
@@ -652,20 +904,6 @@ function groundingHtml(items: string[]) {
       <ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
     </details>
   `;
-}
-
-function buildProposedUpdate(insight: string, contractText: string, row: TabularReviewRow | null) {
-  const parts = [
-    "Add review note:",
-    insight.trim() || "Capture this negotiation pattern for lawyer review.",
-  ];
-  if (row) {
-    parts.push(
-      `Clause ${row.clause_id} ${row.clause_name}: ${formatLabel(row.outcome)} based on evidence "${row.evidence}".`,
-    );
-  }
-  if (contractText.trim()) parts.push(`Observed wording: ${previewText(contractText.trim(), 420)}`);
-  return parts.join(" ");
 }
 
 function toneForOutcome(outcome: TabularReviewRow["outcome"]) {
@@ -682,7 +920,7 @@ function formatLabel(value: string) {
 function previewText(value: string, max = 520) {
   const compact = value.replace(/\s+/g, " ").trim();
   if (compact.length <= max) return compact;
-  return `${compact.slice(0, max - 1).trim()}…`;
+  return `${compact.slice(0, max - 1).trim()}...`;
 }
 
 function wordCount(value: string) {
@@ -692,6 +930,12 @@ function wordCount(value: string) {
 function valueOf(id: string) {
   const element = document.getElementById(id) as HTMLTextAreaElement | HTMLInputElement | null;
   return element?.value ?? "";
+}
+
+function unique(values: Array<string | undefined>) {
+  return Array.from(new Set(values.filter((value): value is string => Boolean(value)))).sort((a, b) =>
+    a.localeCompare(b),
+  );
 }
 
 function messageFromError(error: unknown) {

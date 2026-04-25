@@ -26,11 +26,12 @@ backend to already be running on `3020`.
 Open the browser smoke test at:
 
 ```text
-https://localhost:3001/taskpane.html?office=mock
+https://localhost:3001/taskpane.html
 ```
 
 The add-in uses the backend for Ask, contract review, and applying review
-insights.
+insights. Reading from or inserting into the document requires opening the pane
+from Microsoft Word.
 
 ## Word Online Sideloading
 

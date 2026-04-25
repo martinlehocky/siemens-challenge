@@ -2,7 +2,7 @@ use axum::{extract::Multipart, http::StatusCode};
 use chrono::Utc;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use tokio::{fs, process::Command};
+use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
 
 #[utoipa::path(
@@ -188,7 +188,7 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
 
     let current_raw = match fs::read_to_string("playbook/playbook.json").await {
         Ok(content) => content,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "[]".to_string(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "null".to_string(),
         Err(err) => {
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -197,22 +197,61 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
         }
     };
 
-    let mut current: Value = serde_json::from_str(&current_raw).map_err(|err| {
+    let current: Value = serde_json::from_str(&current_raw).map_err(|err| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("existing playbook JSON is invalid: {err}"),
         )
     })?;
 
-    let current_hash = hash_json_fnv1a(&current);
-    let incoming_hash = hash_json_fnv1a(&incoming);
-    let changed_sections = top_level_diff_sections_or_indices(&current, &incoming);
+    let mut current_arr = match current {
+        Value::Array(arr) => arr,
+        Value::Null => Vec::new(),
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "existing playbook JSON must be an array".to_string(),
+            ));
+        }
+    };
 
-    if current.is_object() && incoming.is_object() {
-        deep_merge_json(&mut current, &incoming);
-    } else {
-        current = incoming;
+    let incoming_arr = match incoming {
+        Value::Array(arr) => arr,
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "patch body must be a JSON array".to_string(),
+            ));
+        }
+    };
+
+    if incoming_arr.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "patch array must contain at least one object".to_string(),
+        ));
     }
+
+    if incoming_arr.iter().any(|entry| !entry.is_object()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "patch array entries must be JSON objects".to_string(),
+        ));
+    }
+
+    validate_append_array_structure(&current_arr, &incoming_arr)?;
+
+    let current_hash = hash_json_fnv1a(&Value::Array(current_arr.clone()));
+    let incoming_hash = hash_json_fnv1a(&Value::Array(incoming_arr.clone()));
+    let start_idx = current_arr.len();
+    current_arr.extend(incoming_arr);
+    let current = Value::Array(current_arr);
+    let changed_sections: Vec<String> = (start_idx..match &current {
+        Value::Array(arr) => arr.len(),
+        _ => start_idx,
+    })
+        .map(|idx| format!("[{idx}]"))
+        .collect();
 
     let merged_hash = hash_json_fnv1a(&current);
     let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
@@ -231,6 +270,7 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
             )
         })?;
     write_hashed_playbook(&current).await?;
+    append_patch_log(current_hash, incoming_hash, merged_hash, &changed_sections).await?;
 
     info!(
         current_hash,
@@ -241,6 +281,92 @@ pub async fn patch_playbook(body: String) -> Result<StatusCode, (StatusCode, Str
     );
 
     Ok(StatusCode::CREATED)
+}
+
+async fn append_patch_log(
+    current_hash: u64,
+    incoming_hash: u64,
+    merged_hash: u64,
+    changed_sections: &[String],
+) -> Result<(), (StatusCode, String)> {
+    let mut log_file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("playbook/log.txt")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to open playbook/log.txt: {err}"),
+            )
+        })?;
+
+    let timestamp = Utc::now().to_rfc3339();
+    let changed = if changed_sections.is_empty() {
+        "<none>".to_string()
+    } else {
+        changed_sections.join(",")
+    };
+
+    let line = format!(
+        "[{timestamp}] PATCH /playbook current_hash={current_hash:016x} incoming_hash={incoming_hash:016x} merged_hash={merged_hash:016x} changed_sections={changed}\n"
+    );
+
+    log_file.write_all(line.as_bytes()).await.map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to write playbook/log.txt: {err}"),
+        )
+    })
+}
+
+fn validate_append_array_structure(
+    current_arr: &[Value],
+    incoming_arr: &[Value],
+) -> Result<(), (StatusCode, String)> {
+    if current_arr.is_empty() {
+        return Ok(());
+    }
+
+    let template = &current_arr[0];
+    for (idx, entry) in incoming_arr.iter().enumerate() {
+        if !json_structure_matches(template, entry) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "patch array entry at index {idx} does not match existing playbook entry structure"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn json_structure_matches(reference: &Value, candidate: &Value) -> bool {
+    match (reference, candidate) {
+        (Value::Object(ref_obj), Value::Object(cand_obj)) => {
+            if ref_obj.len() != cand_obj.len() {
+                return false;
+            }
+            ref_obj.iter().all(|(key, ref_value)| {
+                cand_obj
+                    .get(key)
+                    .is_some_and(|cand_value| json_structure_matches(ref_value, cand_value))
+            })
+        }
+        (Value::Array(ref_arr), Value::Array(cand_arr)) => {
+            ref_arr.len() == cand_arr.len()
+                && ref_arr
+                    .iter()
+                    .zip(cand_arr.iter())
+                    .all(|(left, right)| json_structure_matches(left, right))
+        }
+        (Value::String(_), Value::String(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::Bool(_), Value::Bool(_))
+        | (Value::Null, Value::Null) => true,
+        _ => false,
+    }
 }
 
 fn fnv1a_64(input: &[u8]) -> u64 {
@@ -493,53 +619,5 @@ fn canonicalize_json(value: &Value) -> Value {
         }
         Value::Array(values) => Value::Array(values.iter().map(canonicalize_json).collect()),
         _ => value.clone(),
-    }
-}
-
-fn top_level_diff_sections_or_indices(current: &Value, incoming: &Value) -> Vec<String> {
-    match (current, incoming) {
-        (Value::Object(current_obj), Value::Object(incoming_obj)) => {
-            let mut changed = Vec::new();
-            for (key, incoming_value) in incoming_obj {
-                let current_value = current_obj.get(key);
-                let old_hash = current_value.map(hash_json_fnv1a);
-                let new_hash = hash_json_fnv1a(incoming_value);
-                if old_hash != Some(new_hash) {
-                    changed.push(key.clone());
-                }
-            }
-            changed.sort();
-            changed
-        }
-        (Value::Array(current_arr), Value::Array(incoming_arr)) => {
-            let mut changed = Vec::new();
-            let max_len = current_arr.len().max(incoming_arr.len());
-            for idx in 0..max_len {
-                let old_hash = current_arr.get(idx).map(hash_json_fnv1a);
-                let new_hash = incoming_arr.get(idx).map(hash_json_fnv1a);
-                if old_hash != new_hash {
-                    changed.push(format!("[{idx}]"));
-                }
-            }
-            changed
-        }
-        _ => vec!["$root".to_string()],
-    }
-}
-
-fn deep_merge_json(target: &mut Value, patch: &Value) {
-    match (target, patch) {
-        (Value::Object(target_map), Value::Object(patch_map)) => {
-            for (key, patch_value) in patch_map {
-                if let Some(existing) = target_map.get_mut(key) {
-                    deep_merge_json(existing, patch_value);
-                } else {
-                    target_map.insert(key.clone(), patch_value.clone());
-                }
-            }
-        }
-        (target_scalar, patch_value) => {
-            *target_scalar = patch_value.clone();
-        }
     }
 }

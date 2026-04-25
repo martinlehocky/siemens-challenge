@@ -1,9 +1,7 @@
 mod routes;
-
-use std::net::SocketAddr;
-
 use axum::{Router, routing::get};
 use routes::{ApiDoc, patch_playbook, post_playbook};
+use std::net::SocketAddr;
 use tracing::info;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;

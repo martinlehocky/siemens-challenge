@@ -25,6 +25,12 @@ To sync the manifest and run backend plus add-in server together:
 npm run live
 ```
 
+To diagnose why Word does not show the add-in:
+
+```bash
+npm run doctor
+```
+
 ## Word Sideloading
 
 ```bash

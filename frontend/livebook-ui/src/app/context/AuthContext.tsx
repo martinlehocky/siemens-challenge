@@ -10,7 +10,8 @@ export interface PastQuery {
   date: string;
   question: string;
   aiResponse: string;
-  status: "resolved" | "escalated";
+  status: "resolved" | "escalated" | "approved" | "rejected";
+  escalationId?: string;
 }
 
 export interface EscalationTicket {
@@ -29,11 +30,14 @@ interface AuthContextType {
   signOut: () => void;
   setView: (view: View) => void;
   queries: PastQuery[];
-  addQuery: (query: Omit<PastQuery, "id" | "date">) => void;
+  addQuery: (query: Omit<PastQuery, "id" | "date">) => string;
+  updateQueryStatus: (queryId: string, status: PastQuery["status"]) => void;
+  linkQueryToEscalation: (queryId: string, escalationId: string) => void;
   escalations: EscalationTicket[];
-  addEscalation: (ticket: Omit<EscalationTicket, "id" | "date">) => void;
+  addEscalation: (ticket: Omit<EscalationTicket, "id" | "date">) => string;
   approveEscalation: (id: string) => void;
   rejectEscalation: (id: string) => void;
+  linkEscalationToClause: (id: string, clauseId: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -70,6 +74,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }),
     };
     setQueries((prev) => [newQuery, ...prev]);
+    return newQuery.id;
+  }, []);
+
+  const updateQueryStatus = useCallback((queryId: string, status: PastQuery["status"]) => {
+    setQueries((prev) =>
+      prev.map((q) => (q.id === queryId ? { ...q, status } : q))
+    );
+  }, []);
+
+  const linkQueryToEscalation = useCallback((queryId: string, escalationId: string) => {
+    setQueries((prev) =>
+      prev.map((q) => (q.id === queryId ? { ...q, escalationId } : q))
+    );
   }, []);
 
   const addEscalation = useCallback((ticket: Omit<EscalationTicket, "id" | "date">) => {
@@ -84,11 +101,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }),
     };
     setEscalations((prev) => [newTicket, ...prev]);
+    return newTicket.id;
+  }, []);
+
+  const linkEscalationToClause = useCallback((id: string, clauseId: string) => {
+    setEscalations((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, relatedClauseId: clauseId } : t))
+    );
   }, []);
 
   const approveEscalation = useCallback((id: string) => {
     setEscalations((prev) =>
       prev.map((t) => (t.id === id ? { ...t, status: "approved" as const } : t))
+    );
+    // Also update linked query status
+    setQueries((prev) =>
+      prev.map((q) => (q.escalationId === id ? { ...q, status: "approved" as const } : q))
     );
   }, []);
 
@@ -96,10 +124,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setEscalations((prev) =>
       prev.map((t) => (t.id === id ? { ...t, status: "rejected" as const } : t))
     );
+    // Also update linked query status
+    setQueries((prev) =>
+      prev.map((q) => (q.escalationId === id ? { ...q, status: "rejected" as const } : q))
+    );
   }, []);
 
   return (
-    <AuthContext.Provider value={{ userRole, currentView, signIn, signOut, setView, queries, addQuery, escalations, addEscalation, approveEscalation, rejectEscalation }}>
+    <AuthContext.Provider value={{ userRole, currentView, signIn, signOut, setView, queries, addQuery, updateQueryStatus, linkQueryToEscalation, escalations, addEscalation, approveEscalation, rejectEscalation, linkEscalationToClause }}>
       {children}
     </AuthContext.Provider>
   );

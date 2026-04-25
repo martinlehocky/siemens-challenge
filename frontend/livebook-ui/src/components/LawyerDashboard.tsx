@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { useAuth } from "../app/context/AuthContext";
+import FormattedText from "./FormattedText";
+import AIGeneratePromptModal from "./AIGeneratePromptModal";
 
 interface PlaybookRule {
   clause_id: string;
@@ -20,29 +22,40 @@ interface PlaybookRule {
   };
 }
 
+type ApproveMode = "select" | "create" | null;
+
 export default function LawyerDashboard() {
-  const { escalations, approveEscalation, rejectEscalation } = useAuth();
+  const { escalations, approveEscalation, rejectEscalation, linkEscalationToClause } = useAuth();
   const [playbookRules, setPlaybookRules] = useState<PlaybookRule[]>([]);
   const [loadingRuleId, setLoadingRuleId] = useState<string | null>(null);
+  const [generatingRuleId, setGeneratingRuleId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{
     id: string;
     text: string;
     type: "success" | "error";
   } | null>(null);
+  const [approveModes, setApproveModes] = useState<Record<string, ApproveMode>>({});
+  const [selectedClauseIds, setSelectedClauseIds] = useState<Record<string, string>>({});
+  const [newRuleForms, setNewRuleForms] = useState<Record<string, any>>({});
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiModalTicketId, setAiModalTicketId] = useState<string | null>(null);
+  const [aiModalDefaultPrompt, setAiModalDefaultPrompt] = useState("");
+  const [aiModalClauseId, setAiModalClauseId] = useState("");
+
+  const loadPlaybook = async () => {
+    try {
+      const res = await fetch("/api/playbook");
+      if (res.ok) {
+        const data = await res.json();
+        setPlaybookRules(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
-    async function load() {
-      try {
-        const res = await fetch("/api/playbook");
-        if (res.ok) {
-          const data = await res.json();
-          setPlaybookRules(Array.isArray(data) ? data : []);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    load();
+    loadPlaybook();
   }, []);
 
   const findRule = (clauseId?: string) => {
@@ -50,48 +63,176 @@ export default function LawyerDashboard() {
     return playbookRules.find((r) => r.clause_id === clauseId);
   };
 
-  const handleApprove = async (ticketId: string, relatedClauseId?: string) => {
+  const getNextClauseId = () => {
+    const nums = playbookRules
+      .map((r) => {
+        const m = r.clause_id.match(/clause_(\d+)(?:_(\d+))?/);
+        if (!m) return 0;
+        return parseInt(m[1]) * 100 + (m[2] ? parseInt(m[2]) : 0);
+      })
+      .filter((n) => !isNaN(n));
+    const max = nums.length > 0 ? Math.max(...nums) : 0;
+    const next = Math.floor(max / 100) + 1;
+    return `clause_${next}`;
+  };
+
+  const openAiModal = (ticketId: string) => {
+    const ticket = escalations.find((t) => t.id === ticketId);
+    if (!ticket) return;
+    const clauseId = newRuleForms[ticketId]?.clause_id || getNextClauseId();
+    const defaultPrompt = `Based on the escalation:\n\nQuestion: ${ticket.question}\n\nAI Response: ${ticket.aiResponse}\n\nGenerate a new playbook rule with clause_id "${clauseId}".`;
+    setAiModalTicketId(ticketId);
+    setAiModalClauseId(clauseId);
+    setAiModalDefaultPrompt(defaultPrompt);
+    setAiModalOpen(true);
+  };
+
+  const handleAiGenerated = (data: any) => {
+    if (!aiModalTicketId) return;
+    setNewRuleForms((prev) => ({
+      ...prev,
+      [aiModalTicketId]: {
+        clause_id: data.clause_id || aiModalClauseId,
+        name: data.name || "",
+        positions: {
+          preferred: data.positions?.preferred || "",
+          fallback_1: data.positions?.fallback_1 || "",
+          fallback_2: data.positions?.fallback_2 || "",
+        },
+        red_line: data.red_line || "",
+        escalation_trigger: data.escalation_trigger || "",
+      },
+    }));
+    setActionMessage({
+      id: aiModalTicketId,
+      text: "Rule auto-generated! Review and edit before approving.",
+      type: "success",
+    });
+    setTimeout(() => setActionMessage((prev) => (prev?.id === aiModalTicketId ? null : prev)), 5000);
+  };
+
+  const handleApprove = async (ticketId: string) => {
+    const ticket = escalations.find((t) => t.id === ticketId);
+    if (!ticket) return;
+
     setLoadingRuleId(ticketId);
+    setActionMessage(null);
+
     try {
-      // 1. Mark ticket as approved
-      approveEscalation(ticketId);
+      let targetClauseId = ticket.relatedClauseId;
+      let rulePayload: PlaybookRule | undefined;
 
-      // 2. If related clause exists, PATCH the playbook
-      if (relatedClauseId) {
-        const rule = findRule(relatedClauseId);
-        if (rule) {
-          const updatedRule = {
-            ...rule,
-            meta: {
-              ...rule.meta,
-              approved_by: "Legal Counsel",
-              pending_evolve: false,
-            },
+      const mode = approveModes[ticketId];
+
+      if (mode === "select") {
+        targetClauseId = selectedClauseIds[ticketId];
+        if (!targetClauseId) {
+          setActionMessage({ id: ticketId, text: "Please select a playbook rule first.", type: "error" });
+          return;
+        }
+        const existing = findRule(targetClauseId);
+        if (existing) {
+          rulePayload = {
+            ...existing,
+            meta: { ...existing.meta, approved_by: "Legal Counsel", pending_evolve: false },
           };
-
-          const res = await fetch("/api/playbook", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify([updatedRule]),
-          });
-
-          if (!res.ok) {
-            const text = await res.text();
+        }
+      } else if (mode === "create") {
+        const form = newRuleForms[ticketId];
+        if (!form?.name || !form?.positions?.preferred || !form?.red_line) {
+          setActionMessage({ id: ticketId, text: "Please fill in rule name, preferred position, and red line.", type: "error" });
+          return;
+        }
+        targetClauseId = form.clause_id || getNextClauseId();
+        const newClauseId = targetClauseId!;
+        rulePayload = {
+          clause_id: newClauseId,
+          name: form.name,
+          positions: {
+            preferred: form.positions.preferred,
+            fallback_1: form.positions.fallback_1 || "",
+            fallback_2: form.positions.fallback_2,
+          },
+          red_line: form.red_line,
+          escalation_trigger: form.escalation_trigger || "",
+          meta: {
+            approved_by: "Legal Counsel",
+            pending_evolve: false,
+            version: 1,
+          },
+        };
+      } else {
+        // Default mode: use relatedClauseId if present
+        if (targetClauseId) {
+          const existing = findRule(targetClauseId);
+          if (existing) {
+            rulePayload = {
+              ...existing,
+              meta: { ...existing.meta, approved_by: "Legal Counsel", pending_evolve: false },
+            };
+          } else {
+            // Linked clause doesn't exist → require explicit action
             setActionMessage({
               id: ticketId,
-              text: `Ticket approved, but playbook update failed: ${text}`,
+              text: "Linked playbook rule not found. Select an existing rule or create a new one.",
               type: "error",
             });
+            setApproveModes((prev) => ({ ...prev, [ticketId]: "select" }));
             return;
           }
+        } else {
+          // No linked clause → require explicit action
+          setActionMessage({
+            id: ticketId,
+            text: "No playbook rule linked. Select an existing rule or create a new one.",
+            type: "error",
+          });
+          setApproveModes((prev) => ({ ...prev, [ticketId]: "select" }));
+          return;
         }
       }
 
+      // PATCH the playbook
+      if (rulePayload) {
+        const res = await fetch("/api/playbook", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify([rulePayload]),
+        });
+
+        if (!res.ok) {
+          const text = await res.text();
+          setActionMessage({
+            id: ticketId,
+            text: `Playbook update failed: ${text}`,
+            type: "error",
+          });
+          return;
+        }
+
+        // If we selected an existing rule, update the escalation's relatedClauseId
+        if (mode === "select" && targetClauseId && targetClauseId !== ticket.relatedClauseId) {
+          linkEscalationToClause(ticketId, targetClauseId);
+        }
+      }
+
+      // Mark ticket as approved (this also updates linked query to "approved")
+      approveEscalation(ticketId);
+
+      // Refresh playbook rules
+      await loadPlaybook();
+
+      // Refresh version history
+      window.dispatchEvent(new CustomEvent("playbook-rollback"));
+
+      // Clear mode
+      setApproveModes((prev) => ({ ...prev, [ticketId]: null }));
+
       setActionMessage({
         id: ticketId,
-        text: relatedClauseId
-          ? "Ticket approved and playbook rule updated."
-          : "Ticket approved.",
+        text: mode === "create"
+          ? `Ticket approved and new rule ${targetClauseId} added to playbook.`
+          : `Ticket approved and playbook rule updated.`,
         type: "success",
       });
     } catch (err) {
@@ -102,7 +243,7 @@ export default function LawyerDashboard() {
       });
     } finally {
       setLoadingRuleId(null);
-      setTimeout(() => setActionMessage(null), 4000);
+      setTimeout(() => setActionMessage((prev) => (prev?.id === ticketId ? null : prev)), 5000);
     }
   };
 
@@ -156,6 +297,7 @@ export default function LawyerDashboard() {
           {escalations.map((ticket) => {
             const relatedRule = findRule(ticket.relatedClauseId);
             const isActioning = loadingRuleId === ticket.id;
+            const mode = approveModes[ticket.id];
 
             return (
               <div
@@ -202,17 +344,7 @@ export default function LawyerDashboard() {
                     </span>
                   </div>
                   <div className="bg-white rounded-lg border border-slate-200 p-4">
-                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
-                      {ticket.aiResponse.split("**").map((part, i) =>
-                        i % 2 === 1 ? (
-                          <strong key={i} className="font-semibold">
-                            {part}
-                          </strong>
-                        ) : (
-                          part
-                        )
-                      )}
-                    </p>
+                    <FormattedText text={ticket.aiResponse} />
                   </div>
                 </div>
 
@@ -282,6 +414,189 @@ export default function LawyerDashboard() {
                   </div>
                 )}
 
+                {/* Rule Selection / Creation UI */}
+                {ticket.status === "pending" && mode && (
+                  <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50">
+                    {mode === "select" && (
+                      <div className="space-y-3">
+                        <label className="text-sm font-semibold text-slate-700">
+                          Select an existing playbook rule to link:
+                        </label>
+                        <select
+                          value={selectedClauseIds[ticket.id] || ""}
+                          onChange={(e) =>
+                            setSelectedClauseIds((prev) => ({
+                              ...prev,
+                              [ticket.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        >
+                          <option value="">-- Choose a rule --</option>
+                          {playbookRules.map((rule) => (
+                            <option key={rule.clause_id} value={rule.clause_id}>
+                              {rule.clause_id}: {rule.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "create" }))}
+                            className="text-xs text-siemens hover:underline"
+                          >
+                            + Or create a new rule instead
+                          </button>
+                          <button
+                            onClick={() => {
+                              setApproveModes((prev) => ({ ...prev, [ticket.id]: null }));
+                              setSelectedClauseIds((prev) => {
+                                const copy = { ...prev };
+                                delete copy[ticket.id];
+                                return copy;
+                              });
+                            }}
+                            className="text-xs text-slate-400 hover:text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {mode === "create" && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-sm font-semibold text-slate-700">
+                            Create a new playbook rule:
+                          </label>
+                          <button
+                            onClick={() => openAiModal(ticket.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-siemens-pale text-siemens-dark text-xs font-medium hover:bg-siemens/10 transition-colors"
+                          >
+                            <i className="ri-sparkling-line"></i>
+                            Auto-generate with AI
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <input
+                            type="text"
+                            placeholder="Clause ID (auto-generated if empty)"
+                            value={newRuleForms[ticket.id]?.clause_id || ""}
+                            onChange={(e) =>
+                              setNewRuleForms((prev) => ({
+                                ...prev,
+                                [ticket.id]: { ...prev[ticket.id], clause_id: e.target.value },
+                              }))
+                            }
+                            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Rule name *"
+                            value={newRuleForms[ticket.id]?.name || ""}
+                            onChange={(e) =>
+                              setNewRuleForms((prev) => ({
+                                ...prev,
+                                [ticket.id]: { ...prev[ticket.id], name: e.target.value },
+                              }))
+                            }
+                            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                          />
+                        </div>
+                        <textarea
+                          placeholder="Preferred position *"
+                          value={newRuleForms[ticket.id]?.positions?.preferred || ""}
+                          onChange={(e) =>
+                            setNewRuleForms((prev) => ({
+                              ...prev,
+                              [ticket.id]: {
+                                ...prev[ticket.id],
+                                positions: { ...prev[ticket.id]?.positions, preferred: e.target.value },
+                              },
+                            }))
+                          }
+                          rows={2}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        />
+                        <textarea
+                          placeholder="Fallback position"
+                          value={newRuleForms[ticket.id]?.positions?.fallback_1 || ""}
+                          onChange={(e) =>
+                            setNewRuleForms((prev) => ({
+                              ...prev,
+                              [ticket.id]: {
+                                ...prev[ticket.id],
+                                positions: { ...prev[ticket.id]?.positions, fallback_1: e.target.value },
+                              },
+                            }))
+                          }
+                          rows={2}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        />
+                        <textarea
+                          placeholder="Fallback 2 (optional)"
+                          value={newRuleForms[ticket.id]?.positions?.fallback_2 || ""}
+                          onChange={(e) =>
+                            setNewRuleForms((prev) => ({
+                              ...prev,
+                              [ticket.id]: {
+                                ...prev[ticket.id],
+                                positions: { ...prev[ticket.id]?.positions, fallback_2: e.target.value },
+                              },
+                            }))
+                          }
+                          rows={2}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        />
+                        <textarea
+                          placeholder="Red line *"
+                          value={newRuleForms[ticket.id]?.red_line || ""}
+                          onChange={(e) =>
+                            setNewRuleForms((prev) => ({
+                              ...prev,
+                              [ticket.id]: { ...prev[ticket.id], red_line: e.target.value },
+                            }))
+                          }
+                          rows={2}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        />
+                        <textarea
+                          placeholder="Escalation trigger"
+                          value={newRuleForms[ticket.id]?.escalation_trigger || ""}
+                          onChange={(e) =>
+                            setNewRuleForms((prev) => ({
+                              ...prev,
+                              [ticket.id]: { ...prev[ticket.id], escalation_trigger: e.target.value },
+                            }))
+                          }
+                          rows={2}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "select" }))}
+                            className="text-xs text-siemens hover:underline"
+                          >
+                            ← Back to existing rules
+                          </button>
+                          <button
+                            onClick={() => {
+                              setApproveModes((prev) => ({ ...prev, [ticket.id]: null }));
+                              setNewRuleForms((prev) => {
+                                const copy = { ...prev };
+                                delete copy[ticket.id];
+                                return copy;
+                              });
+                            }}
+                            className="text-xs text-slate-400 hover:text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Action feedback */}
                 {actionMessage?.id === ticket.id && (
                   <div
@@ -308,7 +623,7 @@ export default function LawyerDashboard() {
                 {ticket.status === "pending" && (
                   <div className="px-6 py-4 border-t border-slate-100 flex items-center gap-3">
                     <button
-                      onClick={() => handleApprove(ticket.id, ticket.relatedClauseId)}
+                      onClick={() => handleApprove(ticket.id)}
                       disabled={isActioning}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-siemens text-white text-sm font-medium hover:bg-siemens-dark transition-colors shadow-sm disabled:opacity-50"
                     >
@@ -326,6 +641,15 @@ export default function LawyerDashboard() {
                       <i className="ri-close-line"></i>
                       Reject
                     </button>
+                    {!mode && (
+                      <button
+                        onClick={() => setApproveModes((prev) => ({ ...prev, [ticket.id]: "select" }))}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 transition-colors"
+                      >
+                        <i className="ri-git-merge-line"></i>
+                        Link Rule
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -354,6 +678,14 @@ export default function LawyerDashboard() {
           })}
         </div>
       </div>
+
+      <AIGeneratePromptModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        onGenerated={handleAiGenerated}
+        defaultPrompt={aiModalDefaultPrompt}
+        clauseId={aiModalClauseId}
+      />
     </div>
   );
 }

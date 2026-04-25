@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useRef } from "react";
 import { useAuth } from "./AuthContext";
 
 export interface AssessmentData {
@@ -25,6 +25,7 @@ interface ChatContextType {
   sendMessage: (question: string) => Promise<void>;
   lastEscalationSuggestion: { question: string; aiResponse: string; relatedClauseId?: string } | null;
   clearEscalationSuggestion: () => void;
+  handleEscalate: (question: string, aiResponse: string, relatedClauseId?: string) => string;
 }
 
 const WELCOME_MESSAGE: Message = {
@@ -49,7 +50,12 @@ function needsEscalation(text: string): boolean {
     lower.includes("must be escalated") ||
     lower.includes("i am unsure") ||
     lower.includes("i cannot") ||
-    lower.includes("not specified in playbook")
+    lower.includes("not specified in playbook") ||
+    lower.includes("not enough information") ||
+    lower.includes("does not contain") ||
+    lower.includes("no clause") ||
+    lower.includes("cannot determine") ||
+    lower.includes("n/a")
   );
 }
 
@@ -84,11 +90,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [lastEscalationSuggestion, setLastEscalationSuggestion] = useState<{ question: string; aiResponse: string; relatedClauseId?: string } | null>(null);
-  const { addQuery, addEscalation } = useAuth();
+  const { addQuery, addEscalation, updateQueryStatus, linkQueryToEscalation } = useAuth();
+  const lastQueryIdRef = useRef<string | null>(null);
 
   const clearEscalationSuggestion = useCallback(() => {
     setLastEscalationSuggestion(null);
   }, []);
+
+  const handleEscalate = useCallback((question: string, aiResponse: string, relatedClauseId?: string) => {
+    const escalationId = addEscalation({ question, aiResponse, status: "pending", relatedClauseId });
+    // Link the query to this escalation
+    if (lastQueryIdRef.current) {
+      linkQueryToEscalation(lastQueryIdRef.current, escalationId);
+      updateQueryStatus(lastQueryIdRef.current, "escalated");
+    }
+    clearEscalationSuggestion();
+    return escalationId;
+  }, [addEscalation, linkQueryToEscalation, updateQueryStatus, clearEscalationSuggestion]);
 
   const sendMessage = useCallback(
     async (question: string) => {
@@ -105,6 +123,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       setMessages((prev) => [...prev, userMessage]);
       setIsLoading(true);
       setLastEscalationSuggestion(null);
+      lastQueryIdRef.current = null;
 
       try {
         console.log("[FRONTEND] Sending question:", question);
@@ -121,9 +140,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
         if (response.ok) {
           const parsed = parseAssessment(responseText);
-          answer = parsed.text || ""; // empty if structured
+          answer = parsed.text || "";
           assessment = parsed.assessment;
-          status = "resolved";
+
+          // N/A assessment = playbook cannot answer → escalate
+          const isNa = assessment?.applicable.toLowerCase() === "na";
+          status = isNa ? "escalated" : "resolved";
         } else {
           answer = `Sorry, I encountered an error (${response.status}): ${responseText || "Unknown error"}`;
           status = "escalated";
@@ -140,13 +162,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           }),
         };
         setMessages((prev) => [...prev, assistantMessage]);
-        addQuery({ question, aiResponse: answer || `${assessment?.applicable}: ${assessment?.description}`, status });
+
+        // Add query and track its ID
+        const cleanAiResponse = answer || assessment?.description || "";
+        const queryId = addQuery({ question, aiResponse: cleanAiResponse, status });
+        lastQueryIdRef.current = queryId;
 
         // Auto-detect escalation need
-        const textToCheck = answer || `${assessment?.applicable} ${assessment?.description} ${assessment?.reference}`;
-        if (needsEscalation(textToCheck)) {
+        const textToCheck = answer || `${assessment?.applicable} ${assessment?.description}`;
+        const isNaAssessment = assessment?.applicable.toLowerCase() === "na";
+        if (isNaAssessment || needsEscalation(textToCheck)) {
           const relatedClauseId = extractClauseId(textToCheck);
-          setLastEscalationSuggestion({ question, aiResponse: textToCheck, relatedClauseId });
+          // Store only the clean description for the escalation ticket
+          setLastEscalationSuggestion({ question, aiResponse: assessment?.description || textToCheck, relatedClauseId });
         }
       } catch (err) {
         const errorText =
@@ -178,7 +206,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ChatContext.Provider
-      value={{ messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion }}
+      value={{ messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion, handleEscalate }}
     >
       {children}
     </ChatContext.Provider>

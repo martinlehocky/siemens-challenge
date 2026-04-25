@@ -1,6 +1,6 @@
 mod routes;
 use axum::{Router, routing::get};
-use routes::{ApiDoc, get_playbook, get_playbook_history, patch_playbook, post_playbook, post_playbook_rollback};
+use routes::{ApiDoc, delete_playbook_rule, get_playbook, get_playbook_history, patch_playbook, post_playbook, post_playbook_generate_rule, post_playbook_generate_rule_custom, post_playbook_rollback};
 use std::net::SocketAddr;
 use tracing::info;
 use utoipa::OpenApi;
@@ -30,6 +30,9 @@ async fn main() {
         )
         .route("/playbook/history", get(get_playbook_history))
         .route("/playbook/rollback", axum::routing::post(post_playbook_rollback))
+        .route("/playbook/generate-rule", axum::routing::post(post_playbook_generate_rule))
+        .route("/playbook/generate-rule-custom", axum::routing::post(post_playbook_generate_rule_custom))
+        .route("/playbook/{clause_id}", axum::routing::delete(delete_playbook_rule))
         .route("/question", get(routes::get_question))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));
 

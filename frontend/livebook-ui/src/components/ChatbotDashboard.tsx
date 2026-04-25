@@ -179,8 +179,7 @@ function MessageContent({ message }: { message: { content: string; assessment?: 
 }
 
 export default function ChatbotDashboard() {
-  const { messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion } = useChat();
-  const { addEscalation } = useAuth();
+  const { messages, input, setInput, isLoading, sendMessage, lastEscalationSuggestion, clearEscalationSuggestion, handleEscalate } = useChat();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -197,11 +196,6 @@ export default function ChatbotDashboard() {
     const question = input.trim();
     setInput("");
     sendMessage(question);
-  };
-
-  const handleEscalate = (question: string, aiResponse: string, relatedClauseId?: string) => {
-    addEscalation({ question, aiResponse, status: "pending", relatedClauseId });
-    clearEscalationSuggestion();
   };
 
   return (

@@ -658,12 +658,20 @@ fn validate_upsert_array_structure(
             ));
         }
 
+        let is_new_rule = !clause_index_by_id.contains_key(clause_id);
         let reference = clause_index_by_id
             .get(clause_id)
             .and_then(|existing_idx| current_arr.get(*existing_idx))
             .or(template);
         if let Some(reference) = reference {
-            if !json_structure_matches(reference, entry) {
+            // For new rules, only validate against the template's key set (all required keys present).
+            // For existing rules, enforce strict structural equality.
+            let valid = if is_new_rule {
+                json_structure_contains_required(reference, entry)
+            } else {
+                json_structure_matches(reference, entry)
+            };
+            if !valid {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
@@ -698,6 +706,34 @@ fn json_structure_matches(reference: &Value, candidate: &Value) -> bool {
             cand_arr
                 .iter()
                 .all(|item| json_structure_matches(reference_item, item))
+        }
+        (Value::String(_), Value::String(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::Bool(_), Value::Bool(_))
+        | (Value::Null, Value::Null) => true,
+        _ => false,
+    }
+}
+
+/// For NEW rules: ensure the candidate contains all required keys from the template
+/// with compatible types, but allows additional keys.
+fn json_structure_contains_required(reference: &Value, candidate: &Value) -> bool {
+    match (reference, candidate) {
+        (Value::Object(ref_obj), Value::Object(cand_obj)) => {
+            ref_obj.iter().all(|(key, ref_value)| {
+                cand_obj
+                    .get(key)
+                    .is_some_and(|cand_value| json_structure_contains_required(ref_value, cand_value))
+            })
+        }
+        (Value::Array(ref_arr), Value::Array(cand_arr)) => {
+            if ref_arr.is_empty() || cand_arr.is_empty() {
+                return true;
+            }
+            let reference_item = &ref_arr[0];
+            cand_arr
+                .iter()
+                .all(|item| json_structure_contains_required(reference_item, item))
         }
         (Value::String(_), Value::String(_))
         | (Value::Number(_), Value::Number(_))
@@ -756,6 +792,444 @@ fn hash_json_values_for_key(value: &Value, current_key: Option<&str>) -> Value {
             Value::String(format!("{:016x}", fnv1a_64(&bytes)))
         }
     }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct GenerateRuleRequest {
+    pub question: String,
+    pub ai_response: String,
+    pub clause_id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/generate-rule",
+    request_body = GenerateRuleRequest,
+    responses(
+        (status = 200, description = "Generated playbook rule JSON.", body = Value),
+        (status = 400, description = "Invalid request body."),
+        (status = 500, description = "Server-side processing failure."),
+        (status = 502, description = "OpenAI upstream call failed.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body), fields(question_len = body.question.len()))]
+pub async fn post_playbook_generate_rule(
+    Json(body): Json<GenerateRuleRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    if body.question.trim().is_empty() || body.clause_id.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "question and clause_id must not be empty".to_string(),
+        ));
+    }
+
+    let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "OPENAI_API_KEY is not configured".to_string(),
+        )
+    })?;
+
+    let playbook = fs::read_to_string("playbook/playbook.json")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read playbook/playbook.json: {err}"),
+            )
+        })?;
+
+    let schema_template = json!({
+      "clause_id": body.clause_id,
+      "name": "<concise rule title>",
+      "positions": {
+        "preferred": "<standard position text>",
+        "fallback_1": "<fallback position text>",
+        "fallback_2": "<optional additional fallback>"
+      },
+      "red_line": "<what must never be accepted>",
+      "escalation_trigger": "<when to escalate to legal counsel>",
+      "always_escalate": false,
+      "keywords": ["<keyword1>", "<keyword2>"],
+      "negotiation_history": [
+        {
+          "contract_id": "<string>",
+          "outcome": "<string>",
+          "jurisdiction": "<string>",
+          "amount": "<string>",
+          "escalated": false,
+          "date": "<YYYY-MM-DD>"
+        }
+      ],
+      "meta": {
+        "version": 1,
+        "approved_by": "Legal Counsel",
+        "pending_evolve": false
+      }
+    });
+
+    let prompt = format!(
+        "You are a legal playbook assistant. Based on the user's question and the AI's previous response, generate a NEW playbook rule to fill the identified gap.\n\n\
+         Return ONLY a single JSON object with this exact shape (no markdown fences):\n{schema}\n\n\
+         RULES:\n\
+         - Use the provided clause_id exactly as given.\n\
+         - The rule must address the gap identified by the user's question and the AI response.\n\
+         - Study the style, tone, and structure of the existing playbook rules below.\n\
+         - Positions should be practical contract language, not vague statements.\n\
+         - red_line must be specific and actionable.\n\
+         - escalation_trigger must describe the exact condition that triggers escalation.\n\
+         - always_escalate should be true only if this rule ALWAYS requires legal counsel review.\n\
+         - keywords should be 3-8 relevant search terms someone would use to find this rule.\n\
+         - negotiation_history should contain 1-2 realistic past negotiation examples relevant to this clause, or an empty array [] if none are appropriate.\n\
+         - fallback_2 is optional; omit the key if not needed.\n\
+         - Populate ALL fields with rich, specific content. Do not return empty strings for required fields.\n\n\
+         EXISTING PLAYBOOK RULES (for style reference):\n{playbook}\n\n\
+         USER QUESTION:\n{q}\n\n\
+         AI RESPONSE (identified gap/red line):\n{ai}\n\n\
+         Generate the new rule now.",
+        schema = serde_json::to_string_pretty(&schema_template).unwrap_or_default(),
+        playbook = playbook,
+        q = body.question,
+        ai = body.ai_response
+    );
+
+    let client = reqwest::Client::new();
+    let response = client
+        .post("https://api.openai.com/v1/responses")
+        .bearer_auth(api_key)
+        .json(&json!({
+            "model": "gpt-5.5",
+            "input": prompt,
+        }))
+        .send()
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("failed to call OpenAI API: {err}"),
+            )
+        })?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "failed to read OpenAI error body".to_string());
+        warn!(status = %status, "OpenAI API returned an error");
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("OpenAI API error ({status}): {body}"),
+        ));
+    }
+
+    let response_json: Value = response.json().await.map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("failed to decode OpenAI response: {err}"),
+        )
+    })?;
+
+    let output_text = extract_output_text(&response_json).ok_or((
+        StatusCode::BAD_GATEWAY,
+        "OpenAI response did not contain text output".to_string(),
+    ))?;
+
+    let output_text = strip_markdown_fence(&output_text);
+    let parsed: Value = serde_json::from_str(&output_text).map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("OpenAI output was not valid JSON: {err}"),
+        )
+    })?;
+
+    if !parsed.is_object() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "OpenAI output must be a single JSON object, not an array".to_string(),
+        ));
+    }
+
+    // Validate required fields
+    let obj = parsed.as_object().unwrap();
+    let required = ["clause_id", "name", "positions", "red_line"];
+    for field in &required {
+        if !obj.contains_key(*field) {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("generated rule is missing required field: {field}"),
+            ));
+        }
+    }
+
+    info!(clause_id = %body.clause_id, "generated new playbook rule");
+    Ok(Json(parsed))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct GenerateRuleCustomRequest {
+    pub prompt: String,
+    pub clause_id: String,
+    pub current_rule: Option<Value>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/generate-rule-custom",
+    request_body = GenerateRuleCustomRequest,
+    responses(
+        (status = 200, description = "Generated playbook rule JSON.", body = Value),
+        (status = 400, description = "Invalid request body."),
+        (status = 500, description = "Server-side processing failure."),
+        (status = 502, description = "OpenAI upstream call failed.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(skip(body), fields(prompt_len = body.prompt.len()))]
+pub async fn post_playbook_generate_rule_custom(
+    Json(body): Json<GenerateRuleCustomRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    if body.prompt.trim().is_empty() || body.clause_id.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "prompt and clause_id must not be empty".to_string(),
+        ));
+    }
+
+    let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "OPENAI_API_KEY is not configured".to_string(),
+        )
+    })?;
+
+    let playbook = fs::read_to_string("playbook/playbook.json")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read playbook/playbook.json: {err}"),
+            )
+        })?;
+
+    let schema_template = json!({
+      "clause_id": body.clause_id,
+      "name": "<concise rule title>",
+      "positions": {
+        "preferred": "<standard position text>",
+        "fallback_1": "<fallback position text>",
+        "fallback_2": "<optional additional fallback>"
+      },
+      "red_line": "<what must never be accepted>",
+      "escalation_trigger": "<when to escalate to legal counsel>",
+      "always_escalate": false,
+      "keywords": ["<keyword1>", "<keyword2>"],
+      "negotiation_history": [
+        {
+          "contract_id": "<string>",
+          "outcome": "<string>",
+          "jurisdiction": "<string>",
+          "amount": "<string>",
+          "escalated": false,
+          "date": "<YYYY-MM-DD>"
+        }
+      ],
+      "meta": {
+        "version": 1,
+        "approved_by": "Legal Counsel",
+        "pending_evolve": false
+      }
+    });
+
+    let edit_context = match &body.current_rule {
+        Some(rule) => format!("\n\nCURRENT RULE TO IMPROVE:\n{}", serde_json::to_string_pretty(rule).unwrap_or_default()),
+        None => String::new(),
+    };
+
+    let prompt = format!(
+        "You are a legal playbook assistant. Generate a playbook rule based on the lawyer's instructions below.\n\n\
+         Return ONLY a single JSON object with this exact shape (no markdown fences):\n{schema}\n\n\
+         RULES:\n\
+         - Use the provided clause_id exactly as given.\n\
+         - The rule must follow the lawyer's instructions precisely.\n\
+         - Study the style, tone, and structure of the existing playbook rules below.\n\
+         - Positions should be practical contract language, not vague statements.\n\
+         - red_line must be specific and actionable.\n\
+         - escalation_trigger must describe the exact condition that triggers escalation.\n\
+         - always_escalate should be true only if this rule ALWAYS requires legal counsel review.\n\
+         - keywords should be 3-8 relevant search terms someone would use to find this rule.\n\
+         - negotiation_history should contain 1-2 realistic past negotiation examples relevant to this clause, or an empty array [] if none are appropriate.\n\
+         - fallback_2 is optional; omit the key if not needed.\n\
+         - Populate ALL fields with rich, specific content. Do not return empty strings for required fields.\n\n\
+         EXISTING PLAYBOOK RULES (for style reference):\n{playbook}{edit_context}\n\n\
+         LAWYER'S INSTRUCTIONS:\n{prompt}\n\n\
+         Generate the rule now.",
+        schema = serde_json::to_string_pretty(&schema_template).unwrap_or_default(),
+        playbook = playbook,
+        edit_context = edit_context,
+        prompt = body.prompt
+    );
+
+    let client = reqwest::Client::new();
+    let response = client
+        .post("https://api.openai.com/v1/responses")
+        .bearer_auth(api_key)
+        .json(&json!({
+            "model": "gpt-5.5",
+            "input": prompt,
+        }))
+        .send()
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("failed to call OpenAI API: {err}"),
+            )
+        })?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "failed to read OpenAI error body".to_string());
+        warn!(status = %status, "OpenAI API returned an error");
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("OpenAI API error ({status}): {body}"),
+        ));
+    }
+
+    let response_json: Value = response.json().await.map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("failed to decode OpenAI response: {err}"),
+        )
+    })?;
+
+    let output_text = extract_output_text(&response_json).ok_or((
+        StatusCode::BAD_GATEWAY,
+        "OpenAI response did not contain text output".to_string(),
+    ))?;
+
+    let output_text = strip_markdown_fence(&output_text);
+    let parsed: Value = serde_json::from_str(&output_text).map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("OpenAI output was not valid JSON: {err}"),
+        )
+    })?;
+
+    if !parsed.is_object() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "OpenAI output must be a single JSON object, not an array".to_string(),
+        ));
+    }
+
+    let obj = parsed.as_object().unwrap();
+    let required = ["clause_id", "name", "positions", "red_line"];
+    for field in &required {
+        if !obj.contains_key(*field) {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("generated rule is missing required field: {field}"),
+            ));
+        }
+    }
+
+    info!(clause_id = %body.clause_id, "generated custom playbook rule");
+    Ok(Json(parsed))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/playbook/{clause_id}",
+    params(
+        ("clause_id" = String, Path, description = "Clause ID of the rule to delete")
+    ),
+    responses(
+        (status = 204, description = "Rule deleted successfully."),
+        (status = 404, description = "Rule not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn delete_playbook_rule(
+    axum::extract::Path(clause_id): axum::extract::Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    if clause_id.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "clause_id must not be empty".to_string(),
+        ));
+    }
+
+    let current_raw = fs::read_to_string("playbook/playbook.json")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read playbook JSON file: {err}"),
+            )
+        })?;
+
+    let current: Value = serde_json::from_str(&current_raw).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("existing playbook JSON is invalid: {err}"),
+        )
+    })?;
+
+    let mut current_arr = match current {
+        Value::Array(arr) => arr,
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "existing playbook JSON must be an array".to_string(),
+            ));
+        }
+    };
+
+    let original_len = current_arr.len();
+    current_arr.retain(|entry| {
+        clause_id_from_entry(entry)
+            .map(|id| id != clause_id)
+            .unwrap_or(true)
+    });
+
+    if current_arr.len() == original_len {
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!("rule with clause_id `{clause_id}` not found"),
+        ));
+    }
+
+    let previous: Value = serde_json::from_str(&current_raw).unwrap_or(Value::Array(Vec::new()));
+    let current = Value::Array(current_arr);
+
+    let serialized = serde_json::to_string_pretty(&current).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize updated playbook JSON: {err}"),
+        )
+    })?;
+
+    fs::write("playbook/playbook.json", serialized)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write playbook JSON file: {err}"),
+            )
+        })?;
+
+    write_playbook_change_history(&previous, &current, "delete").await?;
+
+    info!(clause_id = %clause_id, "deleted playbook rule");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn build_playbook_json_with_openai(

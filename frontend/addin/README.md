@@ -15,7 +15,7 @@ Open the browser smoke test at:
 https://localhost:3001/taskpane.html?office=mock
 ```
 
-Run the Rust backend from `../../backend` on port `3000` before calling the real Ask API.
+Run the Rust backend from `../../backend` on port `3020` before calling the real Ask API.
 For now this add-in does not require backend changes: Ask uses the existing `GET /question`
 endpoint, while Verify and Evolve use local demo data/state.
 
@@ -29,4 +29,5 @@ The add-in manifest is `manifest.xml` and points to `https://localhost:3001/task
 
 ## Configuration
 
-- `VITE_LIVEBOOK_API_URL`: optional API base URL. When omitted in dev, Vite proxies `/api/*` to `http://localhost:3000`.
+- `LIVEBOOK_BACKEND_URL`: backend URL for the dev proxy. Defaults to `http://127.0.0.1:3020`.
+- `VITE_LIVEBOOK_API_URL`: optional direct API base URL baked into the built taskpane. Usually leave this empty for Word dev mode so `/api/*` goes through the local HTTPS proxy.

@@ -15,7 +15,7 @@
   <SupportUrl DefaultValue="https://localhost:3001/taskpane.html" />
   <AppDomains>
     <AppDomain>https://localhost:3001</AppDomain>
-    <AppDomain>http://localhost:3000</AppDomain>
+    <AppDomain>http://localhost:3020</AppDomain>
   </AppDomains>
   <Hosts>
     <Host Name="Document" />

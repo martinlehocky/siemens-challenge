@@ -1,0 +1,29 @@
+@import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@300;400;500;600;700;800&display=swap');
+@import "tailwindcss";
+@import "remixicon/fonts/remixicon.css";
+
+:root {
+  --background: #ffffff;
+  --foreground: #1e293b;
+  --siemens: #009999;
+  --siemens-light: #00b3b3;
+  --siemens-dark: #007a7a;
+  --siemens-pale: #e6f5f5;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-siemens: var(--siemens);
+  --color-siemens-light: var(--siemens-light);
+  --color-siemens-dark: var(--siemens-dark);
+  --color-siemens-pale: var(--siemens-pale);
+  --font-sans: "Google Sans Flex", "Google Sans", sans-serif;
+  --font-body: "Google Sans Flex", "Google Sans", sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+}

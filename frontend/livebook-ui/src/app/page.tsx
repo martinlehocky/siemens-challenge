@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import SignInView from "../components/SignInView";
 import Sidebar from "../components/Sidebar";
@@ -8,6 +9,7 @@ import LawyerDashboard from "../components/LawyerDashboard";
 import PastQueries from "../components/PastQueries";
 import PlaybookRules from "../components/PlaybookRules";
 import PlaybookHistory from "../components/PlaybookHistory";
+import PlaybookUploadModal from "../components/PlaybookUploadModal";
 
 function AppShell() {
   const { userRole, currentView } = useAuth();
@@ -42,9 +44,16 @@ function AppShell() {
 }
 
 export default function Home() {
+  const [uploadComplete, setUploadComplete] = useState(false);
+
   return (
-    <AuthProvider>
-      <AppShell />
-    </AuthProvider>
+    <>
+      {!uploadComplete && (
+        <PlaybookUploadModal onUploadComplete={() => setUploadComplete(true)} />
+      )}
+      <AuthProvider>
+        <AppShell />
+      </AuthProvider>
+    </>
   );
 }

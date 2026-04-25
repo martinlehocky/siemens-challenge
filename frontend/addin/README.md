@@ -22,10 +22,15 @@ endpoint, while Verify and Evolve use local demo data/state.
 ## Word Sideloading
 
 ```bash
-npm start
+npm run sideload
+npm run dev
 ```
 
-The add-in manifest is `manifest.xml` and points to `https://localhost:3001/taskpane.html`.
+`npm run sideload` syncs the current `manifest.xml` into Word's Mac `wef`
+folder and removes older Livebook manifest copies with the same add-in ID.
+Restart Word after running it, then open Insert > Add-ins > My Add-ins > Livebook.
+
+The add-in manifest points to `https://localhost:3001/taskpane.html`.
 
 ## Configuration
 

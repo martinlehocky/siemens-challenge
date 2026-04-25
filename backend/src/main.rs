@@ -31,7 +31,7 @@ async fn main() {
         .route("/question", get(routes::get_question))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
+    let addr = SocketAddr::from(([0, 0, 0, 0], 3020));
     info!("listening on {addr}");
 
     let listener = tokio::net::TcpListener::bind(addr)

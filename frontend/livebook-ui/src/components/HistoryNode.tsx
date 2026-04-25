@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 
 interface HistoryNodeData {
@@ -8,6 +9,7 @@ interface HistoryNodeData {
   author: string;
   summary: string;
   isActive: boolean;
+  toHash: string;
 }
 
 interface HistoryNodeProps {
@@ -15,8 +17,34 @@ interface HistoryNodeProps {
 }
 
 export default function HistoryNode({ data }: HistoryNodeProps) {
-  const handleRevert = () => {
-    alert(`Reverted to ${data.version} — mock action (no backend)`);
+  const [isReverting, setIsReverting] = useState(false);
+  const [revertError, setRevertError] = useState("");
+
+  const handleRevert = async () => {
+    if (isReverting || data.isActive) return;
+    setIsReverting(true);
+    setRevertError("");
+
+    try {
+      const res = await fetch("/api/playbook/rollback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ hash: data.toHash }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        setRevertError(text || `Rollback failed (${res.status})`);
+        return;
+      }
+
+      // Notify parent to refresh
+      window.dispatchEvent(new CustomEvent("playbook-rollback"));
+    } catch (err) {
+      setRevertError(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setIsReverting(false);
+    }
   };
 
   return (
@@ -59,13 +87,23 @@ export default function HistoryNode({ data }: HistoryNodeProps) {
 
         {/* Revert Button */}
         {!data.isActive && (
-          <button
-            onClick={handleRevert}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-siemens transition-colors"
-          >
-            <i className="ri-arrow-go-back-line"></i>
-            Revert to this version
-          </button>
+          <div className="space-y-2">
+            <button
+              onClick={handleRevert}
+              disabled={isReverting}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-siemens transition-colors disabled:opacity-50"
+            >
+              {isReverting ? (
+                <div className="w-3 h-3 border-2 border-slate-300 border-t-siemens rounded-full animate-spin"></div>
+              ) : (
+                <i className="ri-arrow-go-back-line"></i>
+              )}
+              {isReverting ? "Reverting..." : "Revert to this version"}
+            </button>
+            {revertError && (
+              <p className="text-xs text-red-600">{revertError}</p>
+            )}
+          </div>
         )}
       </div>
 

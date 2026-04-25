@@ -1,9 +1,11 @@
 use axum::{Json, extract::Multipart, http::StatusCode};
 use chrono::Utc;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
+use utoipa::ToSchema;
 
 #[utoipa::path(
     get,
@@ -403,6 +405,74 @@ pub async fn get_playbook_history() -> Result<Json<Value>, (StatusCode, String)>
         "path": ".playbook",
         "files": files
     })))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RollbackBody {
+    pub hash: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/playbook/rollback",
+    request_body = RollbackBody,
+    responses(
+        (status = 201, description = "Playbook rolled back to the specified snapshot."),
+        (status = 400, description = "Missing or invalid hash."),
+        (status = 404, description = "Snapshot not found."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument(fields(target_hash = body.hash), skip(body))]
+pub async fn post_playbook_rollback(
+    Json(body): Json<RollbackBody>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let hash = body.hash.trim().to_lowercase();
+    if hash.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "hash must not be empty".to_string(),
+        ));
+    }
+
+    let snapshot_path = format!(".playbook/{hash}.json");
+    let snapshot_raw = fs::read_to_string(&snapshot_path).await.map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            (
+                StatusCode::NOT_FOUND,
+                format!("snapshot {hash} not found"),
+            )
+        } else {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read snapshot {hash}: {err}"),
+            )
+        }
+    })?;
+
+    let restored: Value = serde_json::from_str(&snapshot_raw).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("snapshot {hash} contains invalid JSON: {err}"),
+        )
+    })?;
+
+    let current = read_playbook_or_null().await?;
+
+    fs::write("playbook/playbook.json", snapshot_raw)
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to write playbook.json during rollback: {err}"),
+            )
+        })?;
+
+    write_playbook_change_history(&current, &restored, "rollback").await?;
+
+    info!(target_hash = %hash, "playbook rolled back to snapshot");
+    Ok(StatusCode::CREATED)
 }
 
 async fn read_playbook_or_null() -> Result<Value, (StatusCode, String)> {

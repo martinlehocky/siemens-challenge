@@ -94,6 +94,7 @@ function buildNodesAndEdges(
         author,
         summary,
         isActive,
+        toHash: entry.toHash,
       },
     });
 
@@ -121,6 +122,7 @@ function PlaybookFlow() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [versionCount, setVersionCount] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -168,7 +170,13 @@ function PlaybookFlow() {
       }
     }
     load();
-  }, [setNodes, setEdges]);
+  }, [setNodes, setEdges, refreshKey]);
+
+  useEffect(() => {
+    const handler = () => setRefreshKey((k) => k + 1);
+    window.addEventListener("playbook-rollback", handler);
+    return () => window.removeEventListener("playbook-rollback", handler);
+  }, []);
 
   const onInit = useCallback((instance: ReactFlowInstance<Node, Edge>) => {
     instance.fitView({ padding: 0.15 });

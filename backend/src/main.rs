@@ -4,11 +4,12 @@ use axum::{
     routing::{get, post},
 };
 use routes::{
-    ApiDoc, approve_email_queue, approve_evolve, approve_playbook_clause, get_clause_history,
-    get_email_queue, get_evolve, get_playbook, get_playbook_clause, get_playbook_history,
-    get_playbook_review, ingest_email, patch_playbook, patch_playbook_clause, post_playbook,
-    post_question, reject_email_queue, reject_evolve, restore_clause_version,
-    run_email_processing_loop, run_evolve_analysis,
+    ApiDoc, approve_email_queue, approve_evolve, approve_playbook_clause, create_escalation,
+    get_clause_history, get_email_queue, get_escalations, get_evolve, get_playbook,
+    get_playbook_clause, get_playbook_history, get_playbook_review, get_playbooks, ingest_email,
+    patch_playbook, patch_playbook_clause, post_playbook, post_question, reject_email_queue,
+    reject_evolve, resolve_escalation, restore_clause_version, run_email_processing_loop,
+    run_evolve_analysis,
 };
 use std::net::SocketAddr;
 use tracing::info;
@@ -40,6 +41,7 @@ async fn main() {
             "/playbook",
             get(get_playbook).post(post_playbook).patch(patch_playbook),
         )
+        .route("/playbooks", get(get_playbooks))
         .route("/playbook/review", get(get_playbook_review))
         .route("/playbook/history", get(get_playbook_history))
         .route(
@@ -63,6 +65,8 @@ async fn main() {
         .route("/email/queue", get(get_email_queue))
         .route("/email/queue/{id}/approve", post(approve_email_queue))
         .route("/email/queue/{id}/reject", post(reject_email_queue))
+        .route("/escalations", get(get_escalations).post(create_escalation))
+        .route("/escalations/{id}/resolve", post(resolve_escalation))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-doc/openapi.json", ApiDoc::openapi()));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3020));

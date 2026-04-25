@@ -3,7 +3,7 @@ use axum::{
     extract::{Multipart, Path, Query},
     http::StatusCode,
 };
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -13,9 +13,42 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::routes::evolve::run_evolve_analysis;
 
+#[derive(Debug, Clone, Copy)]
+enum PlaybookFileKind {
+    Pdf,
+    Docx,
+    Xlsx,
+}
+
+impl PlaybookFileKind {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Docx => "docx",
+            Self::Xlsx => "xlsx",
+        }
+    }
+}
+
+struct UploadedPlaybookFile {
+    bytes: Vec<u8>,
+    file_name: String,
+    kind: PlaybookFileKind,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct ClauseApprovalRequest {
     pub approved_by: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PlaybookSummary {
+    pub id: String,
+    pub name: String,
+    pub playbook_type: String,
+    pub party_name: String,
+    pub law_type: String,
+    pub clause_count: usize,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -34,20 +67,24 @@ pub struct ClauseHistoryResponse {
     path = "/playbook",
     request_body(
         content = String,
-        description = "Upload PDF as multipart/form-data field named `file`.",
+        description = "Upload PDF, DOCX, or XLSX as multipart/form-data field named `file`.",
         content_type = "multipart/form-data"
     ),
     responses(
         (status = 201, description = "Playbook extracted, transformed to JSON, and hashed snapshot written."),
-        (status = 400, description = "Invalid multipart payload or missing PDF."),
+        (status = 400, description = "Invalid multipart payload or missing playbook file."),
         (status = 500, description = "Server-side processing failure.")
     ),
     tag = "Playbook"
 )]
 #[instrument(skip(multipart))]
 pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (StatusCode, String)> {
-    let mut uploaded_pdf: Option<Vec<u8>> = None;
+    let mut uploaded_files: Vec<UploadedPlaybookFile> = Vec::new();
     let mut saw_file_field = false;
+    let mut playbook_name: Option<String> = None;
+    let mut playbook_type: Option<String> = None;
+    let mut party_name: Option<String> = None;
+    let mut law_type: Option<String> = None;
 
     while let Some(field) = multipart.next_field().await.map_err(|err| {
         (
@@ -56,11 +93,6 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
         )
     })? {
         let field_name = field.name().map(str::to_owned);
-        if field_name.as_deref() != Some("file") {
-            continue;
-        }
-        saw_file_field = true;
-
         let file_name = field.file_name().map(str::to_owned);
         let content_type = field.content_type().map(str::to_owned);
 
@@ -71,34 +103,81 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
             )
         })?;
 
-        let is_pdf = content_type
-            .as_deref()
-            .is_some_and(|mime| mime.eq_ignore_ascii_case("application/pdf"))
-            || file_name
-                .as_deref()
-                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".pdf"))
-            || bytes.starts_with(b"%PDF-");
-
-        if is_pdf {
-            uploaded_pdf = Some(bytes.to_vec());
-            break;
+        match field_name.as_deref() {
+            Some("file") => {
+                saw_file_field = true;
+                let file_name = file_name.unwrap_or_else(|| "playbook".to_string());
+                let kind = detect_playbook_file_kind(&bytes, &file_name, content_type.as_deref())
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            format!(
+                                "multipart field `file` must contain a PDF, DOCX, or XLSX file: {file_name}"
+                            ),
+                        )
+                    })?;
+                uploaded_files.push(UploadedPlaybookFile {
+                    bytes: bytes.to_vec(),
+                    file_name,
+                    kind,
+                });
+            }
+            Some("playbook_name") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    playbook_name = Some(value);
+                }
+            }
+            Some("playbook_type") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    playbook_type = Some(value);
+                }
+            }
+            Some("party_name") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    party_name = Some(value);
+                }
+            }
+            Some("law_type") => {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
+                if !value.is_empty() {
+                    law_type = Some(value);
+                }
+            }
+            _ => {}
         }
     }
 
-    let pdf = uploaded_pdf.ok_or_else(|| {
-        if saw_file_field {
+    if uploaded_files.is_empty() {
+        return Err(if saw_file_field {
             (
                 StatusCode::BAD_REQUEST,
-                "multipart field `file` must contain a PDF".to_string(),
+                "multipart field `file` must contain a PDF, DOCX, or XLSX file".to_string(),
             )
         } else {
             (
                 StatusCode::BAD_REQUEST,
-                "multipart payload must include a `file` field".to_string(),
+                "multipart payload must include at least one `file` field".to_string(),
             )
-        }
-    })?;
-    info!(pdf_size_bytes = pdf.len(), "received playbook PDF");
+        });
+    }
+
+    let first_file_name = uploaded_files
+        .first()
+        .map(|file| file.file_name.clone())
+        .unwrap_or_else(|| "Uploaded Playbook".to_string());
+    let playbook_name =
+        playbook_name.unwrap_or_else(|| display_name_from_filename(&first_file_name));
+    let playbook_type = normalize_playbook_type(playbook_type.as_deref());
+    let party_name = party_name.unwrap_or_else(|| default_party_name(&playbook_type));
+    let law_type = normalize_law_type(law_type.as_deref(), &playbook_name);
+
+    info!(
+        file_count = uploaded_files.len(),
+        playbook_name, playbook_type, party_name, law_type, "received playbook source files"
+    );
 
     fs::create_dir_all("playbook").await.map_err(|err| {
         (
@@ -108,32 +187,93 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     })?;
 
     let nonce = Utc::now().format("%Y%m%dT%H%M%S%3f").to_string();
-
-    let pdf_path = format!("playbook/playbook_{nonce}.pdf");
-    let raw_txt_path = format!("playbook/playbook_{nonce}_raw.txt");
+    let playbook_id = format!("{}-{nonce}", slugify_identifier(&playbook_name));
     let playbook_json_path = "playbook/playbook.json";
 
-    fs::write(&pdf_path, &pdf).await.map_err(|err| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to write uploaded PDF: {err}"),
-        )
-    })?;
-
     let process_result: Result<Value, (StatusCode, String)> = async {
-        let extracted = extract_pdf_text(&pdf_path, &raw_txt_path, &pdf).await?;
-        let cleaned = clean_extracted_text(&extracted);
-        let mut playbook_json = build_playbook_json_with_openai(&cleaned).await?;
-        normalize_playbook_value(&mut playbook_json);
-        write_raw_source_segments(&playbook_json, &cleaned).await?;
-        let previous_playbook = read_playbook_or_null().await?;
-        let playbook_json_serialized =
-            serde_json::to_string_pretty(&playbook_json).map_err(|err| {
+        let mut extracted_sections = Vec::new();
+        for (idx, file) in uploaded_files.iter().enumerate() {
+            let file_path = format!("playbook/playbook_{nonce}_{idx}.{}", file.kind.extension());
+            let raw_txt_path = format!("playbook/playbook_{nonce}_{idx}_raw.txt");
+
+            fs::write(&file_path, &file.bytes).await.map_err(|err| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("failed to serialize playbook JSON: {err}"),
+                    format!("failed to write uploaded file {}: {err}", file.file_name),
                 )
             })?;
+
+            let extracted =
+                extract_uploaded_playbook_text(&file_path, &raw_txt_path, &file.bytes, file.kind)
+                    .await?;
+            extracted_sections.push(format!(
+                "\n\nSOURCE FILE: {}\n{}\n",
+                file.file_name, extracted
+            ));
+
+            let _ = fs::remove_file(&file_path).await;
+            let _ = fs::remove_file(&raw_txt_path).await;
+        }
+
+        let extracted = extracted_sections.join("\n");
+        let cleaned = clean_extracted_text(&extracted);
+        let mut extracted_playbook = build_playbook_json_with_openai(&cleaned).await?;
+        normalize_playbook_value(&mut extracted_playbook);
+
+        let previous_playbook = read_playbook_or_null().await?;
+        let mut existing_clauses = match previous_playbook.clone() {
+            Value::Array(clauses) => clauses,
+            Value::Null => Vec::new(),
+            _ => {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "existing playbook JSON must be an array".to_string(),
+                ));
+            }
+        };
+        normalize_playbook_clauses(&mut existing_clauses);
+
+        let mut existing_ids: HashSet<String> = existing_clauses
+            .iter()
+            .filter_map(|clause| {
+                clause
+                    .get("clause_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        let ingest_created_at = Utc::now().to_rfc3339();
+        let source_files = uploaded_files
+            .iter()
+            .map(|file| file.file_name.clone())
+            .collect::<Vec<_>>();
+        stamp_uploaded_playbook(
+            &mut extracted_playbook,
+            &playbook_id,
+            &playbook_name,
+            &playbook_type,
+            &party_name,
+            &law_type,
+            &ingest_created_at,
+            &source_files,
+            &mut existing_ids,
+        );
+        write_raw_source_segments(&extracted_playbook, &cleaned).await?;
+
+        let mut new_clauses = match extracted_playbook {
+            Value::Array(clauses) => clauses,
+            Value::Null => Vec::new(),
+            _ => unreachable!("normalize_playbook_value produces an array for objects"),
+        };
+        existing_clauses.append(&mut new_clauses);
+        let current = Value::Array(existing_clauses);
+
+        let playbook_json_serialized = serde_json::to_string_pretty(&current).map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to serialize playbook JSON: {err}"),
+            )
+        })?;
         fs::write(playbook_json_path, playbook_json_serialized)
             .await
             .map_err(|err| {
@@ -142,13 +282,10 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
                     format!("failed to write playbook JSON file: {err}"),
                 )
             })?;
-        write_playbook_change_history(&previous_playbook, &playbook_json, "post").await?;
-        Ok(playbook_json)
+        write_playbook_change_history(&previous_playbook, &current, "post").await?;
+        Ok(current)
     }
     .await;
-
-    let _ = fs::remove_file(&pdf_path).await;
-    let _ = fs::remove_file(&raw_txt_path).await;
 
     let playbook_json = process_result?;
     let _ = run_evolve_analysis().await;
@@ -159,6 +296,495 @@ pub async fn post_playbook(mut multipart: Multipart) -> Result<StatusCode, (Stat
     );
 
     Ok(StatusCode::CREATED)
+}
+
+fn detect_playbook_file_kind(
+    bytes: &[u8],
+    file_name: &str,
+    content_type: Option<&str>,
+) -> Option<PlaybookFileKind> {
+    let lower_name = file_name.to_ascii_lowercase();
+    let lower_mime = content_type.unwrap_or_default().to_ascii_lowercase();
+    if lower_mime == "application/pdf"
+        || lower_name.ends_with(".pdf")
+        || bytes.starts_with(b"%PDF-")
+    {
+        return Some(PlaybookFileKind::Pdf);
+    }
+    if lower_name.ends_with(".docx")
+        || lower_mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    {
+        return Some(PlaybookFileKind::Docx);
+    }
+    if lower_name.ends_with(".xlsx")
+        || lower_mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    {
+        return Some(PlaybookFileKind::Xlsx);
+    }
+    None
+}
+
+fn normalize_playbook_type(input: Option<&str>) -> String {
+    match input
+        .unwrap_or("opposite_party")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "opposite" | "opposite_party" | "opposite-party" | "counterparty" => {
+            "opposite_party".to_string()
+        }
+        _ => "opposite_party".to_string(),
+    }
+}
+
+fn default_party_name(playbook_type: &str) -> String {
+    let _ = playbook_type;
+    "Globex GmbH".to_string()
+}
+
+fn normalize_law_type(input: Option<&str>, fallback_text: &str) -> String {
+    let candidate = input.unwrap_or(fallback_text).trim().to_ascii_lowercase();
+    let label = if candidate.contains("energy")
+        || candidate.contains("grid")
+        || candidate.contains("renewable")
+        || candidate.contains("power")
+    {
+        "Energy"
+    } else if candidate.contains("data")
+        || candidate.contains("privacy")
+        || candidate.contains("gdpr")
+        || candidate.contains("cyber")
+    {
+        "Data Protection"
+    } else if candidate.contains("procurement")
+        || candidate.contains("supplier")
+        || candidate.contains("purchasing")
+    {
+        "Procurement"
+    } else if candidate.contains("software")
+        || candidate.contains("ip")
+        || candidate.contains("intellectual")
+        || candidate.contains("license")
+    {
+        "Software & IP"
+    } else if candidate.contains("export")
+        || candidate.contains("sanction")
+        || candidate.contains("trade")
+    {
+        "Export Control"
+    } else if candidate.contains("competition") || candidate.contains("antitrust") {
+        "Competition"
+    } else if candidate.contains("employment")
+        || candidate.contains("labor")
+        || candidate.contains("works council")
+    {
+        "Employment"
+    } else if candidate.contains("corporate")
+        || candidate.contains("governance")
+        || candidate.contains("m&a")
+        || candidate.contains("merger")
+    {
+        "Corporate"
+    } else if candidate.contains("esg")
+        || candidate.contains("sustainability")
+        || candidate.contains("environment")
+    {
+        "ESG & Sustainability"
+    } else {
+        input
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("General Commercial")
+    };
+    label.to_string()
+}
+
+fn display_name_from_filename(file_name: &str) -> String {
+    let stem = file_name
+        .rsplit_once('.')
+        .map(|(left, _)| left)
+        .unwrap_or(file_name);
+    stem.replace(['_', '-'], " ").trim().to_string()
+}
+
+fn slugify_identifier(input: &str) -> String {
+    let mut slug = String::new();
+    let mut previous_dash = false;
+    for ch in input.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            previous_dash = false;
+        } else if !previous_dash && !slug.is_empty() {
+            slug.push('-');
+            previous_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "playbook".to_string()
+    } else {
+        slug
+    }
+}
+
+async fn extract_uploaded_playbook_text(
+    file_path: &str,
+    raw_txt_path: &str,
+    bytes: &[u8],
+    kind: PlaybookFileKind,
+) -> Result<String, (StatusCode, String)> {
+    match kind {
+        PlaybookFileKind::Pdf => extract_pdf_text(file_path, raw_txt_path, bytes).await,
+        PlaybookFileKind::Docx => extract_docx_text(file_path).await,
+        PlaybookFileKind::Xlsx => extract_xlsx_text(file_path).await,
+    }
+}
+
+async fn extract_docx_text(file_path: &str) -> Result<String, (StatusCode, String)> {
+    let xml = unzip_entry(file_path, "word/document.xml").await?;
+    Ok(strip_xml_to_text(&xml))
+}
+
+async fn extract_xlsx_text(file_path: &str) -> Result<String, (StatusCode, String)> {
+    let entries = list_zip_entries(file_path).await?;
+    let shared_strings = match unzip_entry(file_path, "xl/sharedStrings.xml").await {
+        Ok(xml) => extract_xml_text_nodes(&xml, "t"),
+        Err(_) => Vec::new(),
+    };
+
+    let mut sections = Vec::new();
+    if !shared_strings.is_empty() {
+        sections.push(format!("Shared strings:\n{}", shared_strings.join("\n")));
+    }
+
+    for entry in entries
+        .into_iter()
+        .filter(|entry| entry.starts_with("xl/worksheets/") && entry.ends_with(".xml"))
+    {
+        if let Ok(xml) = unzip_entry(file_path, &entry).await {
+            sections.push(format!(
+                "Worksheet {entry}:\n{}",
+                xlsx_sheet_to_text(&xml, &shared_strings)
+            ));
+        }
+    }
+
+    if sections.is_empty() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to extract text from XLSX workbook".to_string(),
+        ));
+    }
+
+    Ok(sections.join("\n\n"))
+}
+
+async fn unzip_entry(file_path: &str, entry: &str) -> Result<String, (StatusCode, String)> {
+    let output = Command::new("unzip")
+        .arg("-p")
+        .arg(file_path)
+        .arg(entry)
+        .output()
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to run unzip: {err}"),
+            )
+        })?;
+
+    if !output.status.success() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(
+                "failed to read {entry} from uploaded archive: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+async fn list_zip_entries(file_path: &str) -> Result<Vec<String>, (StatusCode, String)> {
+    let output = Command::new("unzip")
+        .arg("-Z1")
+        .arg(file_path)
+        .output()
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to list uploaded archive: {err}"),
+            )
+        })?;
+
+    if !output.status.success() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(
+                "failed to list uploaded archive: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn extract_xml_text_nodes(xml: &str, tag_name: &str) -> Vec<String> {
+    let open = format!("<{tag_name}");
+    let close = format!("</{tag_name}>");
+    let mut values = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        rest = &rest[start..];
+        let Some(open_end) = rest.find('>') else {
+            break;
+        };
+        rest = &rest[open_end + 1..];
+        let Some(close_start) = rest.find(&close) else {
+            break;
+        };
+        let value = decode_xml_entities(&rest[..close_start]);
+        if !value.trim().is_empty() {
+            values.push(value.trim().to_string());
+        }
+        rest = &rest[close_start + close.len()..];
+    }
+    values
+}
+
+fn xlsx_sheet_to_text(xml: &str, shared_strings: &[String]) -> String {
+    let mut values = Vec::new();
+    for cell in xml.split("<c ").skip(1) {
+        let cell_end = cell.find("</c>").unwrap_or(cell.len());
+        let cell_xml = &cell[..cell_end];
+        let is_shared = cell_xml.contains(" t=\"s\"") || cell_xml.contains(" t=\"str\"");
+        if is_shared {
+            if let Some(raw) = first_xml_node_text(cell_xml, "v") {
+                if let Ok(index) = raw.trim().parse::<usize>() {
+                    if let Some(value) = shared_strings.get(index) {
+                        values.push(value.clone());
+                        continue;
+                    }
+                }
+                values.push(raw);
+            }
+        } else if let Some(value) =
+            first_xml_node_text(cell_xml, "v").or_else(|| first_xml_node_text(cell_xml, "t"))
+        {
+            values.push(value);
+        }
+    }
+    values.join("\n")
+}
+
+fn first_xml_node_text(xml: &str, tag_name: &str) -> Option<String> {
+    extract_xml_text_nodes(xml, tag_name).into_iter().next()
+}
+
+fn strip_xml_to_text(xml: &str) -> String {
+    let mut text = String::with_capacity(xml.len());
+    let mut in_tag = false;
+    for ch in xml.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                text.push('\n');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    collapse_blank_lines(&decode_xml_entities(&text))
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn collapse_blank_lines(input: &str) -> String {
+    let mut output = String::new();
+    let mut previous_blank = false;
+    for line in input.lines().map(str::trim) {
+        if line.is_empty() {
+            if !previous_blank {
+                output.push('\n');
+            }
+            previous_blank = true;
+        } else {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(line);
+            previous_blank = false;
+        }
+    }
+    output.trim().to_string()
+}
+
+fn stamp_uploaded_playbook(
+    playbook: &mut Value,
+    playbook_id: &str,
+    playbook_name: &str,
+    playbook_type: &str,
+    party_name: &str,
+    law_type: &str,
+    created_at: &str,
+    source_files: &[String],
+    existing_ids: &mut HashSet<String>,
+) {
+    let Some(clauses) = playbook.as_array_mut() else {
+        return;
+    };
+
+    for (idx, clause) in clauses.iter_mut().enumerate() {
+        let derived_clause_type = derive_clause_type(clause);
+        let Some(object) = clause.as_object_mut() else {
+            continue;
+        };
+        let original_clause_id = object
+            .get("clause_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("CLAUSE-{}", idx + 1));
+        let base_id = format!("{playbook_id}:{original_clause_id}");
+        let mut unique_id = base_id.clone();
+        let mut suffix = 2;
+        while existing_ids.contains(&unique_id) {
+            unique_id = format!("{base_id}-{suffix}");
+            suffix += 1;
+        }
+        existing_ids.insert(unique_id.clone());
+
+        object.insert("clause_id".to_string(), Value::String(unique_id));
+        object
+            .entry("original_clause_id".to_string())
+            .or_insert_with(|| Value::String(original_clause_id));
+        object.insert(
+            "playbook_id".to_string(),
+            Value::String(playbook_id.to_string()),
+        );
+        object.insert(
+            "playbook_name".to_string(),
+            Value::String(playbook_name.to_string()),
+        );
+        object.insert(
+            "playbook_type".to_string(),
+            Value::String(playbook_type.to_string()),
+        );
+        object.insert(
+            "party_name".to_string(),
+            Value::String(party_name.to_string()),
+        );
+        object.insert("law_type".to_string(), Value::String(law_type.to_string()));
+        object.insert(
+            "source_files".to_string(),
+            Value::Array(
+                source_files
+                    .iter()
+                    .map(|file_name| Value::String(file_name.clone()))
+                    .collect(),
+            ),
+        );
+        let clause_type = object
+            .get("clause_type")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or(derived_clause_type);
+        object.insert("clause_type".to_string(), Value::String(clause_type));
+        let meta = object
+            .entry("meta".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(meta_object) = meta.as_object_mut() {
+            meta_object
+                .entry("created_at".to_string())
+                .or_insert_with(|| Value::String(created_at.to_string()));
+            meta_object
+                .entry("created_by".to_string())
+                .or_insert_with(|| Value::String("Legal Counsel".to_string()));
+            meta_object
+                .entry("created_from".to_string())
+                .or_insert_with(|| Value::String("playbook_ingest".to_string()));
+        }
+    }
+}
+
+fn derive_clause_type(clause: &Value) -> String {
+    let name = clause.get("name").and_then(Value::as_str).unwrap_or("");
+    let lower = name.to_ascii_lowercase();
+    let label = if lower.contains("liability") || lower.contains("indemn") {
+        "Liability"
+    } else if lower.contains("intellectual") || lower.contains(" ip ") || lower.contains("know-how")
+    {
+        "Intellectual Property"
+    } else if lower.contains("confidential") || lower.contains("nda") || lower.contains("marking") {
+        "Confidentiality"
+    } else if lower.contains("term") || lower.contains("termination") || lower.contains("period") {
+        "Term and Termination"
+    } else if lower.contains("law") || lower.contains("dispute") || lower.contains("jurisdiction") {
+        "Governing Law and Disputes"
+    } else if lower.contains("signature") || lower.contains("authority") {
+        "Signatures"
+    } else if lower.contains("data") || lower.contains("privacy") || lower.contains("gdpr") {
+        "Data Protection"
+    } else if lower.contains("payment") {
+        "Payment"
+    } else if lower.contains("warranty") {
+        "Warranty"
+    } else {
+        name.split(['-', '—', ':'])
+            .next()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("General")
+    };
+    label.to_string()
+}
+
+fn derive_law_type(clause: &Value) -> String {
+    let mut text_parts = Vec::new();
+    for key in [
+        "law_type",
+        "playbook_name",
+        "name",
+        "clause_type",
+        "red_line",
+    ] {
+        if let Some(value) = clause.get(key).and_then(Value::as_str) {
+            text_parts.push(value);
+        }
+    }
+    if let Some(keywords) = clause.get("keywords").and_then(Value::as_array) {
+        for keyword in keywords {
+            if let Some(value) = keyword.as_str() {
+                text_parts.push(value);
+            }
+        }
+    }
+    normalize_law_type(None, &text_parts.join(" "))
+}
+
+fn normalize_playbook_clauses(clauses: &mut [Value]) {
+    for clause in clauses {
+        normalize_clause(clause);
+    }
 }
 
 fn clean_extracted_text(input: &str) -> String {
@@ -369,6 +995,64 @@ pub async fn get_playbook() -> Result<Json<Value>, (StatusCode, String)> {
     }
     clauses.sort_by(sort_clause_dashboard);
     Ok(Json(Value::Array(clauses)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/playbooks",
+    responses(
+        (status = 200, description = "Available playbooks grouped from stored clauses.", body = Vec<PlaybookSummary>),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbooks() -> Result<Json<Vec<PlaybookSummary>>, (StatusCode, String)> {
+    let clauses = read_playbook_array().await?;
+    let mut grouped: BTreeMap<String, PlaybookSummary> = BTreeMap::new();
+
+    for clause in clauses {
+        let playbook_id = clause
+            .get("playbook_id")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_string();
+        let playbook_name = clause
+            .get("playbook_name")
+            .and_then(Value::as_str)
+            .unwrap_or("Default Playbook")
+            .to_string();
+        let playbook_type = clause
+            .get("playbook_type")
+            .and_then(Value::as_str)
+            .unwrap_or("opposite_party")
+            .to_string();
+        let party_name = clause
+            .get("party_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| default_party_name(&playbook_type));
+        let law_type = clause
+            .get("law_type")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| derive_law_type(&clause));
+        let entry = grouped
+            .entry(playbook_id.clone())
+            .or_insert_with(|| PlaybookSummary {
+                id: playbook_id,
+                name: playbook_name,
+                playbook_type,
+                party_name,
+                law_type,
+                clause_count: 0,
+            });
+        entry.clause_count += 1;
+    }
+
+    Ok(Json(grouped.into_values().collect()))
 }
 
 #[utoipa::path(
@@ -655,7 +1339,7 @@ pub async fn get_playbook_history() -> Result<Json<Value>, (StatusCode, String)>
 
 async fn read_playbook_array() -> Result<Vec<Value>, (StatusCode, String)> {
     let mut value = read_playbook_or_null().await?;
-    normalize_playbook_value(&mut value);
+    normalize_playbook_value_with_created_at(&mut value, playbook_file_modified_at().await);
     match value {
         Value::Array(clauses) => Ok(clauses),
         Value::Null => Ok(Vec::new()),
@@ -664,6 +1348,13 @@ async fn read_playbook_array() -> Result<Vec<Value>, (StatusCode, String)> {
             "playbook JSON must be an array".to_string(),
         )),
     }
+}
+
+async fn playbook_file_modified_at() -> Option<String> {
+    let metadata = fs::metadata("playbook/playbook.json").await.ok()?;
+    let modified = metadata.modified().ok()?;
+    let modified_at: DateTime<Utc> = modified.into();
+    Some(modified_at.to_rfc3339())
 }
 
 async fn write_playbook_array(
@@ -703,15 +1394,19 @@ fn find_clause_index(clauses: &[Value], clause_id: &str) -> Result<usize, (Statu
 }
 
 fn normalize_playbook_value(value: &mut Value) {
+    normalize_playbook_value_with_created_at(value, None);
+}
+
+fn normalize_playbook_value_with_created_at(value: &mut Value, fallback_created_at: Option<String>) {
     match value {
         Value::Object(_) => {
             let mut wrapped = Value::Array(vec![value.take()]);
-            normalize_playbook_value(&mut wrapped);
+            normalize_playbook_value_with_created_at(&mut wrapped, fallback_created_at);
             *value = wrapped;
         }
         Value::Array(clauses) => {
             for clause in clauses {
-                normalize_clause(clause);
+                normalize_clause_with_created_at(clause, fallback_created_at.as_deref());
             }
         }
         _ => {}
@@ -719,13 +1414,69 @@ fn normalize_playbook_value(value: &mut Value) {
 }
 
 fn normalize_clause(clause: &mut Value) {
+    normalize_clause_with_created_at(clause, None);
+}
+
+fn normalize_clause_with_created_at(clause: &mut Value, fallback_created_at: Option<&str>) {
     let low_confidence = is_clause_low_confidence(clause);
+    let clause_type = derive_clause_type(clause);
+    let law_type = derive_law_type(clause);
+    let original_clause_id = clause
+        .get("clause_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let created_at = clause_created_at(clause)
+        .or_else(|| fallback_created_at.map(str::to_owned))
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+    let created_by = clause
+        .get("meta")
+        .and_then(|meta| meta.get("created_by"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            clause
+                .get("meta")
+                .and_then(|meta| meta.get("approved_by"))
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or("Legal Counsel")
+        .to_string();
     let Some(object) = clause.as_object_mut() else {
         return;
     };
     object.insert("low_confidence".to_string(), Value::Bool(low_confidence));
     object
+        .entry("playbook_id".to_string())
+        .or_insert_with(|| Value::String("default".to_string()));
+    object
+        .entry("playbook_name".to_string())
+        .or_insert_with(|| Value::String("Default Playbook".to_string()));
+    object
+        .entry("playbook_type".to_string())
+        .or_insert_with(|| Value::String("opposite_party".to_string()));
+    object.insert(
+        "playbook_type".to_string(),
+        Value::String("opposite_party".to_string()),
+    );
+    object
+        .entry("party_name".to_string())
+        .or_insert_with(|| Value::String(default_party_name("opposite_party")));
+    object
+        .entry("law_type".to_string())
+        .or_insert_with(|| Value::String(law_type));
+    object
+        .entry("original_clause_id".to_string())
+        .or_insert_with(|| Value::String(original_clause_id));
+    object
+        .entry("clause_type".to_string())
+        .or_insert_with(|| Value::String(clause_type));
+    object
         .entry("history".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    object
+        .entry("source_files".to_string())
         .or_insert_with(|| Value::Array(Vec::new()));
 
     let meta = object
@@ -741,7 +1492,46 @@ fn normalize_clause(clause: &mut Value) {
         meta_object
             .entry("pending_evolve".to_string())
             .or_insert(Value::Bool(false));
+        meta_object
+            .entry("created_at".to_string())
+            .or_insert_with(|| Value::String(created_at));
+        meta_object
+            .entry("created_by".to_string())
+            .or_insert_with(|| Value::String(created_by));
+        meta_object
+            .entry("created_from".to_string())
+            .or_insert_with(|| Value::String("playbook_ingest".to_string()));
     }
+}
+
+fn clause_created_at(clause: &Value) -> Option<String> {
+    clause
+        .get("meta")
+        .and_then(|meta| meta.get("created_at"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            clause
+                .get("created_at")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            clause
+                .get("history")
+                .and_then(Value::as_array)
+                .and_then(|history| {
+                    history.iter().find_map(|entry| {
+                        entry
+                            .get("timestamp")
+                            .and_then(Value::as_str)
+                            .filter(|value| !value.trim().is_empty())
+                            .map(str::to_owned)
+                    })
+                })
+        })
 }
 
 fn is_clause_low_confidence(clause: &Value) -> bool {
@@ -957,7 +1747,10 @@ async fn write_raw_source_segments(
     playbook: &Value,
     raw_text: &str,
 ) -> Result<(), (StatusCode, String)> {
-    let mut segments = Map::new();
+    let mut segments = match read_raw_source_segments().await? {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     if let Some(clauses) = playbook.as_array() {
         for clause in clauses {
             if let Some(clause_id) = clause.get("clause_id").and_then(Value::as_str) {

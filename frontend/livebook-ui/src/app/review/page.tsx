@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-const API_BASE = "http://localhost:3020";
+const API_BASE = "/api/backend";
 
 interface ReviewClause {
   clause_id: string;
@@ -13,8 +13,66 @@ interface ReviewClause {
   always_escalate?: boolean;
   keywords?: string[];
   low_confidence?: boolean;
-  meta?: { review_status?: string; version?: number };
+  meta?: { review_status?: string; version?: number; approved_by?: string };
 }
+
+interface EscalationActor {
+  user_id: string;
+  display_name: string;
+  email: string;
+  role: string;
+}
+
+interface EscalationItem {
+  id: string;
+  type: "chat_escalation";
+  status: string;
+  created_at: string;
+  created_by: EscalationActor;
+  created_from: {
+    source: string;
+    session_id: string;
+    message_id: string;
+  };
+  lawyer: {
+    user_id: string;
+    display_name: string;
+    email: string;
+  };
+  question: string;
+  answer: string;
+  clause_ref: string;
+  position_used: string;
+  escalation_reason: string;
+  next_action: string;
+  notification?: {
+    status: string;
+    sent_at: string;
+    message: string;
+  };
+}
+
+type ReviewItem =
+  | {
+      type: "clause";
+      id: string;
+      title: string;
+      status: string;
+      createdAt: string;
+      createdBy: string;
+      createdFrom: string;
+      clause: ReviewClause;
+    }
+  | {
+      type: "escalation";
+      id: string;
+      title: string;
+      status: string;
+      createdAt: string;
+      createdBy: string;
+      createdFrom: string;
+      escalation: EscalationItem;
+    };
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -28,67 +86,146 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json();
 }
 
+function formatDate(value: string) {
+  if (!value) return "Not Available";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString();
+}
+
+function clauseDraft(clause: ReviewClause) {
+  return {
+    name: clause.name ?? "",
+    positions: {
+      preferred: clause.positions?.preferred ?? "",
+      fallback_1: clause.positions?.fallback_1 ?? "",
+      fallback_2: clause.positions?.fallback_2 ?? "",
+    },
+    red_line: clause.red_line ?? "",
+    escalation_trigger: clause.escalation_trigger ?? "",
+    always_escalate: Boolean(clause.always_escalate),
+    keywords: clause.keywords ?? [],
+  };
+}
+
+function formatLabel(value: string) {
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 export default function ReviewPage() {
   const [clauses, setClauses] = useState<ReviewClause[]>([]);
+  const [escalations, setEscalations] = useState<EscalationItem[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [direction, setDirection] = useState<"next" | "prev">("next");
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
     try {
-      const list = await apiJson<ReviewClause[]>("/playbook/review");
-      setClauses(list);
+      const [clauseList, escalationList] = await Promise.all([
+        apiJson<ReviewClause[]>("/playbook/review"),
+        apiJson<EscalationItem[]>("/escalations"),
+      ]);
+      setClauses(clauseList);
+      setEscalations(escalationList);
       setDrafts(
         Object.fromEntries(
-          list.map((clause) => [
+          clauseList.map((clause) => [
             clause.clause_id,
-            JSON.stringify({
-              name: clause.name ?? "",
-              positions: {
-                preferred: clause.positions?.preferred ?? "",
-                fallback_1: clause.positions?.fallback_1 ?? "",
-                fallback_2: clause.positions?.fallback_2 ?? "",
-              },
-              red_line: clause.red_line ?? "",
-              escalation_trigger: clause.escalation_trigger ?? "",
-              always_escalate: Boolean(clause.always_escalate),
-              keywords: clause.keywords ?? [],
-            }),
+            JSON.stringify(clauseDraft(clause)),
           ])
         )
       );
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       void refresh();
     }, 0);
     return () => window.clearTimeout(timeout);
+  }, [refresh]);
+
+  const items = useMemo<ReviewItem[]>(() => {
+    const escalationItems: ReviewItem[] = escalations.map((item) => ({
+      type: "escalation",
+      id: item.id,
+      title: item.clause_ref || "Chat escalation",
+      status: item.status,
+      createdAt: item.created_at,
+      createdBy: item.created_by.display_name || item.created_by.email || "Business User",
+      createdFrom: item.created_from.source || "chat",
+      escalation: item,
+    }));
+
+    const clauseItems: ReviewItem[] = clauses.map((clause) => ({
+      type: "clause",
+      id: clause.clause_id,
+      title: clause.name,
+      status: clause.meta?.review_status ?? "pending",
+      createdAt: "Not Available",
+      createdBy: clause.meta?.approved_by ?? "Playbook Ingest",
+      createdFrom: "playbook_ingest",
+      clause,
+    }));
+
+    return [...escalationItems, ...clauseItems];
+  }, [clauses, escalations]);
+
+  const boundedActiveIndex = Math.min(activeIndex, Math.max(items.length - 1, 0));
+  const activeItem = items[boundedActiveIndex];
+
+  const goNext = useCallback(() => {
+    setDirection("next");
+    setActiveIndex((index) => Math.min(index + 1, Math.max(items.length - 1, 0)));
+  }, [items.length]);
+
+  const goPrev = useCallback(() => {
+    setDirection("prev");
+    setActiveIndex((index) => Math.max(index - 1, 0));
   }, []);
 
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return;
+      if (event.key === "ArrowRight") goNext();
+      if (event.key === "ArrowLeft") goPrev();
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [goNext, goPrev]);
+
   async function save(clauseId: string) {
-    await apiJson(`/playbook/${clauseId}`, {
-      method: "PATCH",
-      body: drafts[clauseId],
-    });
-    await refresh();
+    try {
+      await apiJson(`/playbook/${encodeURIComponent(clauseId)}`, {
+        method: "PATCH",
+        body: drafts[clauseId],
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   function draftFor(clause: ReviewClause) {
-    return JSON.parse(drafts[clause.clause_id] ?? "{}") as {
-      name?: string;
-      positions?: Record<string, string>;
-      red_line?: string;
-      escalation_trigger?: string;
-      always_escalate?: boolean;
-      keywords?: string[];
-    };
+    return JSON.parse(drafts[clause.clause_id] ?? "{}") as ReturnType<typeof clauseDraft>;
   }
 
-  function updateDraft(clauseId: string, updater: (draft: ReturnType<typeof draftFor>) => ReturnType<typeof draftFor>) {
+  function updateDraft(
+    clauseId: string,
+    updater: (draft: ReturnType<typeof clauseDraft>) => ReturnType<typeof clauseDraft>
+  ) {
     setDrafts((prev) => {
       const next = updater(JSON.parse(prev[clauseId] ?? "{}"));
       return { ...prev, [clauseId]: JSON.stringify(next) };
@@ -96,146 +233,338 @@ export default function ReviewPage() {
   }
 
   async function approve(clauseId: string) {
-    await apiJson(`/playbook/${clauseId}/approve`, {
-      method: "POST",
-      body: JSON.stringify({ approved_by: "lawyer" }),
-    });
-    await refresh();
+    try {
+      await apiJson(`/playbook/${encodeURIComponent(clauseId)}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ approved_by: "lawyer" }),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function resolveEscalation(id: string) {
+    try {
+      await apiJson(`/escalations/${encodeURIComponent(id)}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({
+          reviewed_by: {
+            user_id: "local-lawyer",
+            display_name: "Legal Counsel",
+            email: "legal.counsel@siemens.com",
+            role: "lawyer",
+          },
+        }),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 p-6 text-slate-900">
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-5 flex items-center justify-between">
+    <main className="flex h-full flex-col overflow-hidden bg-slate-50 p-6 text-slate-900">
+      <div className="mx-auto flex h-full w-full max-w-6xl flex-col">
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold">Playbook Review</h1>
-            <p className="text-sm text-slate-500">Low-confidence and pending clauses first</p>
+            <h1 className="text-2xl font-semibold">Review Queue</h1>
+            <p className="text-sm text-slate-500">
+              {items.length === 0 ? "No open review items" : `${boundedActiveIndex + 1} of ${items.length}`}
+            </p>
           </div>
-          <button
-            onClick={refresh}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
-          >
-            Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={goPrev}
+              disabled={boundedActiveIndex === 0 || items.length === 0}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
+            >
+              <i className="ri-arrow-left-line mr-1" />
+              Previous
+            </button>
+            <button
+              onClick={goNext}
+              disabled={boundedActiveIndex >= items.length - 1}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold disabled:opacity-40"
+            >
+              Next
+              <i className="ri-arrow-right-line ml-1" />
+            </button>
+            <button
+              onClick={refresh}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+            >
+              Refresh
+            </button>
+          </div>
         </header>
 
-        {error && <p className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && (
+          <p className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </p>
+        )}
 
-        <div className="space-y-4">
-          {clauses.map((clause) => (
-            <section key={clause.clause_id} className="rounded-lg border border-slate-200 bg-white p-5">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="font-mono text-xs text-slate-500">{clause.clause_id}</p>
-                  <h2 className="text-lg font-semibold">{clause.name}</h2>
-                  <div className="mt-2 flex gap-2 text-xs font-semibold">
-                    <span className={`rounded-full border px-2 py-1 ${clause.low_confidence ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
-                      {clause.low_confidence ? "low confidence" : "ok"}
-                    </span>
-                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">
-                      {clause.meta?.review_status ?? "pending"}
-                    </span>
-                  </div>
+        {isLoading && items.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
+            Loading review queue...
+          </div>
+        ) : !activeItem ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">
+            No clauses or escalations are available for review.
+          </div>
+        ) : (
+          <section
+            key={activeItem.id}
+            className={`review-slide-${direction} flex min-h-0 flex-1 flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <p className="font-mono text-xs text-slate-500">{activeItem.id}</p>
+                <h2 className="text-xl font-semibold">{activeItem.title}</h2>
+                <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">
+                    {activeItem.type === "clause" ? "Clause" : "Chat Escalation"}
+                  </span>
+                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-amber-700">
+                    {formatLabel(activeItem.status)}
+                  </span>
                 </div>
-                <button
-                  onClick={() => approve(clause.clause_id)}
-                  className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white"
-                >
-                  Approve
-                </button>
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <label className="text-xs font-semibold text-slate-500">
-                  Name
-                  <input
-                    value={draftFor(clause).name ?? ""}
-                    onChange={(event) =>
-                      updateDraft(clause.clause_id, (draft) => ({ ...draft, name: event.target.value }))
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                  />
-                </label>
-                <label className="text-xs font-semibold text-slate-500">
-                  Keywords
-                  <input
-                    value={(draftFor(clause).keywords ?? []).join(", ")}
-                    onChange={(event) =>
-                      updateDraft(clause.clause_id, (draft) => ({
-                        ...draft,
-                        keywords: event.target.value.split(",").map((item) => item.trim()).filter(Boolean),
-                      }))
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                  />
-                </label>
-                {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
-                  <label key={field} className="text-xs font-semibold text-slate-500">
-                    {field}
-                    <textarea
-                      value={draftFor(clause).positions?.[field] ?? ""}
-                      onChange={(event) =>
-                        updateDraft(clause.clause_id, (draft) => ({
-                          ...draft,
-                          positions: {
-                            preferred: draft.positions?.preferred ?? "",
-                            fallback_1: draft.positions?.fallback_1 ?? "",
-                            fallback_2: draft.positions?.fallback_2 ?? "",
-                            [field]: event.target.value,
-                          },
-                        }))
-                      }
-                      className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                    />
-                  </label>
-                ))}
-                <label className="text-xs font-semibold text-slate-500">
-                  Red line
-                  <textarea
-                    value={draftFor(clause).red_line ?? ""}
-                    onChange={(event) =>
-                      updateDraft(clause.clause_id, (draft) => ({ ...draft, red_line: event.target.value }))
-                    }
-                    className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                  />
-                </label>
-                <label className="text-xs font-semibold text-slate-500">
-                  Escalation trigger
-                  <textarea
-                    value={draftFor(clause).escalation_trigger ?? ""}
-                    onChange={(event) =>
-                      updateDraft(clause.clause_id, (draft) => ({
-                        ...draft,
-                        escalation_trigger: event.target.value,
-                      }))
-                    }
-                    className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
-                  />
-                </label>
-                <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(draftFor(clause).always_escalate)}
-                    onChange={(event) =>
-                      updateDraft(clause.clause_id, (draft) => ({
-                        ...draft,
-                        always_escalate: event.target.checked,
-                      }))
-                    }
-                    className="h-4 w-4"
-                  />
-                  Always escalate
-                </label>
-              </div>
-              <button
-                onClick={() => save(clause.clause_id)}
-                className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
-              >
-                Save edits
-              </button>
-            </section>
-          ))}
-        </div>
+              <dl className="grid grid-cols-1 gap-2 text-xs text-slate-500 sm:grid-cols-2">
+                <div>
+                  <dt className="font-semibold text-slate-700">Created</dt>
+                  <dd>{formatDate(activeItem.createdAt)}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-700">By</dt>
+                  <dd>{activeItem.createdBy}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-700">Source</dt>
+                  <dd>{activeItem.createdFrom}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-700">Queue</dt>
+                  <dd>
+                    {boundedActiveIndex + 1} of {items.length}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto pt-4">
+              {activeItem.type === "escalation" ? (
+                <EscalationReview
+                  escalation={activeItem.escalation}
+                  onResolve={() => resolveEscalation(activeItem.escalation.id)}
+                />
+              ) : (
+                <ClauseReview
+                  clause={activeItem.clause}
+                  draft={draftFor(activeItem.clause)}
+                  updateDraft={updateDraft}
+                  onSave={() => save(activeItem.clause.clause_id)}
+                  onApprove={() => approve(activeItem.clause.clause_id)}
+                />
+              )}
+            </div>
+          </section>
+        )}
       </div>
     </main>
+  );
+}
+
+function EscalationReview({
+  escalation,
+  onResolve,
+}: {
+  escalation: EscalationItem;
+  onResolve: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
+      <div className="space-y-4">
+        <section className="rounded-lg border border-red-100 bg-red-50 p-4">
+          <h3 className="font-semibold text-red-900">Escalation Request</h3>
+          <p className="mt-2 text-sm text-red-900">{escalation.escalation_reason || "No reason entered"}</p>
+          <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700">
+            {escalation.question}
+          </p>
+        </section>
+        <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <h3 className="font-semibold">Answer Context</h3>
+          <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">
+            {escalation.answer}
+          </p>
+          <p className="mt-3 rounded-lg bg-siemens-pale px-3 py-2 text-sm font-semibold text-siemens-dark">
+            {escalation.next_action}
+          </p>
+        </section>
+      </div>
+      <aside className="space-y-4">
+        <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+          <h3 className="font-semibold">Routing</h3>
+          <dl className="mt-3 space-y-2 text-slate-600">
+            <div>
+              <dt className="text-xs font-semibold text-slate-500">Lawyer</dt>
+              <dd>{escalation.lawyer.display_name || escalation.lawyer.email}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold text-slate-500">Notification</dt>
+              <dd>{escalation.notification?.status ?? "queued"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold text-slate-500">Clause</dt>
+              <dd>{escalation.clause_ref}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold text-slate-500">Position</dt>
+              <dd>{escalation.position_used}</dd>
+            </div>
+          </dl>
+        </section>
+        <button
+          onClick={onResolve}
+          className="w-full rounded-lg bg-siemens px-4 py-3 text-sm font-semibold text-white"
+        >
+          Resolve Escalation
+        </button>
+      </aside>
+    </div>
+  );
+}
+
+function ClauseReview({
+  clause,
+  draft,
+  updateDraft,
+  onSave,
+  onApprove,
+}: {
+  clause: ReviewClause;
+  draft: ReturnType<typeof clauseDraft>;
+  updateDraft: (
+    clauseId: string,
+    updater: (draft: ReturnType<typeof clauseDraft>) => ReturnType<typeof clauseDraft>
+  ) => void;
+  onSave: () => void;
+  onApprove: () => void;
+}) {
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
+        <span
+          className={`rounded-full border px-2 py-1 ${
+            clause.low_confidence
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {clause.low_confidence ? "Low Confidence" : "Ok"}
+        </span>
+        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">
+          v{clause.meta?.version ?? 1}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <label className="text-xs font-semibold text-slate-500">
+          Name
+          <input
+            value={draft.name ?? ""}
+            onChange={(event) =>
+              updateDraft(clause.clause_id, (current) => ({ ...current, name: event.target.value }))
+            }
+            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+          />
+        </label>
+        <label className="text-xs font-semibold text-slate-500">
+          Keywords
+          <input
+            value={(draft.keywords ?? []).join(", ")}
+            onChange={(event) =>
+              updateDraft(clause.clause_id, (current) => ({
+                ...current,
+                keywords: event.target.value.split(",").map((item) => item.trim()).filter(Boolean),
+              }))
+            }
+            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+          />
+        </label>
+        {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
+          <label key={field} className="text-xs font-semibold text-slate-500">
+            {formatLabel(field)}
+            <textarea
+              value={draft.positions?.[field] ?? ""}
+              onChange={(event) =>
+                updateDraft(clause.clause_id, (current) => ({
+                  ...current,
+                  positions: {
+                    preferred: current.positions?.preferred ?? "",
+                    fallback_1: current.positions?.fallback_1 ?? "",
+                    fallback_2: current.positions?.fallback_2 ?? "",
+                    [field]: event.target.value,
+                  },
+                }))
+              }
+              className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+            />
+          </label>
+        ))}
+        <label className="text-xs font-semibold text-slate-500">
+          Red line
+          <textarea
+            value={draft.red_line ?? ""}
+            onChange={(event) =>
+              updateDraft(clause.clause_id, (current) => ({ ...current, red_line: event.target.value }))
+            }
+            className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+          />
+        </label>
+        <label className="text-xs font-semibold text-slate-500">
+          Escalation trigger
+          <textarea
+            value={draft.escalation_trigger ?? ""}
+            onChange={(event) =>
+              updateDraft(clause.clause_id, (current) => ({
+                ...current,
+                escalation_trigger: event.target.value,
+              }))
+            }
+            className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+          <input
+            type="checkbox"
+            checked={Boolean(draft.always_escalate)}
+            onChange={(event) =>
+              updateDraft(clause.clause_id, (current) => ({
+                ...current,
+                always_escalate: event.target.checked,
+              }))
+            }
+            className="h-4 w-4"
+          />
+          Always escalate
+        </label>
+      </div>
+      <div className="mt-5 flex gap-2">
+        <button
+          onClick={onSave}
+          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+        >
+          Save edits
+        </button>
+        <button
+          onClick={onApprove}
+          className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white"
+        >
+          Approve
+        </button>
+      </div>
+    </>
   );
 }

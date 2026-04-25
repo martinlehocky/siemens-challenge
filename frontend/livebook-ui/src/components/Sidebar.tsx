@@ -9,12 +9,12 @@ export default function Sidebar() {
     { icon: "ri-chat-3-line", label: "Current Chat", view: "chat" as const },
     { icon: "ri-history-line", label: "Past Queries", view: "history" as const },
     { icon: "ri-book-open-line", label: "Playbook Rules", view: "playbook" as const },
+    { icon: "ri-git-commit-line", label: "Version History", view: "versionHistory" as const },
   ];
 
   const lawyerNavItems = [
     ...baseNavItems,
     { icon: "ri-checkbox-multiple-line", label: "Review Queue", view: "review" as const },
-    { icon: "ri-git-commit-line", label: "Version History", view: "versionHistory" as const },
   ];
 
   const navItems = userRole === "lawyer" ? lawyerNavItems : baseNavItems;

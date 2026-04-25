@@ -24,6 +24,8 @@
 
 ## ✅ DONE
 
+- [x] chat-escalation-review — chat escalate button, lawyer notification, review metadata, carousel queue — 2026-04-25
+  refs: openspec/changes/chat-escalation-review/tasks.md
 - [x] lawyer-dashboard — backend/dashboard shell/source/detail/approve/history/filter pieces — 2026-04-25
   refs: openspec/changes/lawyer-dashboard/tasks.md
 - [x] playbook-review-flow — backend review/PATCH/approve + review page shell — 2026-04-25

@@ -38,6 +38,7 @@ pub struct QuestionAnswer {
     responses(
         (status = 200, description = "Structured answer generated from playbook context.", body = QuestionAnswer),
         (status = 400, description = "Missing or empty query parameter."),
+        (status = 409, description = "No approved playbook clauses are available."),
         (status = 500, description = "Server-side processing failure."),
         (status = 502, description = "OpenAI upstream call failed.")
     ),
@@ -58,6 +59,7 @@ pub async fn get_question(
     responses(
         (status = 200, description = "Structured answer generated from playbook context.", body = QuestionAnswer),
         (status = 400, description = "Missing or empty question."),
+        (status = 409, description = "No approved playbook clauses are available."),
         (status = 500, description = "Server-side processing failure."),
         (status = 502, description = "OpenAI upstream call failed.")
     ),
@@ -80,6 +82,8 @@ async fn answer_question(
         ));
     }
 
+    let playbook = load_approved_playbook_context().await?;
+
     let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -87,14 +91,12 @@ async fn answer_question(
         )
     })?;
 
-    let playbook = fs::read_to_string("playbook/playbook.json")
-        .await
-        .map_err(|err| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("failed to read playbook/playbook.json: {err}"),
-            )
-        })?;
+    let playbook = serde_json::to_string_pretty(&playbook).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to serialize approved playbook context: {err}"),
+        )
+    })?;
 
     let history = body
         .history
@@ -110,15 +112,16 @@ async fn answer_question(
         .join("\n");
 
     let prompt = format!(
-        "You answer business contract questions from the playbook only.\n\
+        "You answer business contract questions from the approved playbook clauses only.\n\
          Return only JSON with this exact shape:\n\
          {{\"answer\":\"plain-language answer ending with an action statement\",\"clause_ref\":\"clause ID and name\",\"position_used\":\"preferred|fallback_1|fallback_2\",\"escalation_required\":false,\"next_action\":\"one-sentence instruction\"}}\n\
          Rules:\n\
+         - Use only clauses included under APPROVED PLAYBOOK. Do not infer from missing, pending, rejected, or unapproved clauses.\n\
          - Use prior history when it changes what the follow-up question means.\n\
          - If escalation is required, set escalation_required true and start answer with `⚠ ESCALATION REQUIRED:`.\n\
          - No markdown fences and no text outside the JSON object.\n\n\
          RECENT HISTORY:\n{history}\n\n\
-         PLAYBOOK:\n{playbook}\n\n\
+         APPROVED PLAYBOOK:\n{playbook}\n\n\
          QUESTION:\n{}",
         body.q
     );
@@ -181,6 +184,55 @@ async fn answer_question(
 
     info!("question answered");
     Ok((StatusCode::OK, Json(structured)))
+}
+
+async fn load_approved_playbook_context() -> Result<Value, (StatusCode, String)> {
+    let raw = fs::read_to_string("playbook/playbook.json")
+        .await
+        .map_err(|err| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read playbook/playbook.json: {err}"),
+            )
+        })?;
+
+    let playbook: Value = serde_json::from_str(&raw).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("playbook/playbook.json is invalid JSON: {err}"),
+        )
+    })?;
+
+    let approved = approved_clauses(&playbook);
+    if approved.is_empty() {
+        return Err((
+            StatusCode::CONFLICT,
+            "no approved playbook clauses are available for question answering".to_string(),
+        ));
+    }
+
+    Ok(Value::Array(approved))
+}
+
+fn approved_clauses(playbook: &Value) -> Vec<Value> {
+    playbook
+        .as_array()
+        .map(|clauses| {
+            clauses
+                .iter()
+                .filter(|clause| is_clause_approved(clause))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_clause_approved(clause: &Value) -> bool {
+    clause
+        .get("meta")
+        .and_then(|meta| meta.get("review_status"))
+        .and_then(Value::as_str)
+        == Some("approved")
 }
 
 fn enforce_escalation_override(answer: &mut QuestionAnswer, playbook: &Value, question: &str) {
@@ -279,6 +331,7 @@ mod tests {
         let playbook = json!([{
             "clause_id": "C01",
             "name": "Liability",
+            "meta": { "review_status": "approved" },
             "always_escalate": true,
             "escalation_trigger": "uncapped"
         }]);
@@ -294,5 +347,67 @@ mod tests {
 
         assert!(answer.escalation_required);
         assert!(answer.answer.starts_with("⚠ ESCALATION REQUIRED:"));
+    }
+
+    #[test]
+    fn approved_clauses_filters_out_pending_clauses() {
+        let playbook = json!([
+            {
+                "clause_id": "C01",
+                "name": "Approved",
+                "meta": { "review_status": "approved" }
+            },
+            {
+                "clause_id": "C02",
+                "name": "Pending",
+                "meta": { "review_status": "pending" }
+            },
+            {
+                "clause_id": "C03",
+                "name": "Missing Status"
+            }
+        ]);
+
+        let approved = approved_clauses(&playbook);
+
+        assert_eq!(approved.len(), 1);
+        assert_eq!(approved[0]["clause_id"], Value::String("C01".to_string()));
+    }
+
+    #[test]
+    fn escalation_override_ignores_clauses_excluded_from_approved_context() {
+        let full_playbook = json!([
+            {
+                "clause_id": "C01",
+                "name": "Approved",
+                "meta": { "review_status": "approved" },
+                "always_escalate": false,
+                "escalation_trigger": ""
+            },
+            {
+                "clause_id": "C02",
+                "name": "Pending Liability",
+                "meta": { "review_status": "pending" },
+                "always_escalate": true,
+                "escalation_trigger": "uncapped"
+            }
+        ]);
+        let approved_context = Value::Array(approved_clauses(&full_playbook));
+        let mut answer = QuestionAnswer {
+            answer: "I cannot rely on pending clauses.".to_string(),
+            clause_ref: "C02 Pending Liability".to_string(),
+            position_used: "preferred".to_string(),
+            escalation_required: false,
+            next_action: "Ask Legal to approve the clause first.".to_string(),
+        };
+
+        enforce_escalation_override(
+            &mut answer,
+            &approved_context,
+            "Can we accept uncapped liability?",
+        );
+
+        assert!(!answer.escalation_required);
+        assert!(!answer.answer.starts_with("⚠ ESCALATION REQUIRED:"));
     }
 }

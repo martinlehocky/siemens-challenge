@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { decodeSharePayload, encodeSharePayload } from "@/lib/shareEncoding";
+import { useAuth } from "../app/context/AuthContext";
 
 interface Message {
   id: string;
@@ -21,6 +23,12 @@ interface QuestionAnswer {
   next_action: string;
 }
 
+interface EscalationFormState {
+  lawyerName: string;
+  lawyerEmail: string;
+  reason: string;
+}
+
 const INITIAL_MESSAGES: Message[] = [
   {
     id: "1",
@@ -32,27 +40,39 @@ const INITIAL_MESSAGES: Message[] = [
   {
     id: "2",
     role: "assistant",
-    content: `According to **Playbook Rule 4.2 — Liability & Indemnification (EMEA)**, here is our position on liability caps for software license agreements:
+    content: `According to **NDA-08 — Other Liabilities: Indemnification and Limitation of Liability**, here is our position on liability caps:
 
 **Standard Position**
-Liability is capped at **100% of the annual license fees**.
+Use the preferred liability and indemnification position in the playbook.
 
 **Fallback Position**
-If the customer pushes back, we can agree to **200% of annual fees**, but only for gross negligence and willful misconduct.
+If the counterparty pushes back, review the fallback positions before accepting changes.
 
 **Red Line**
-We never accept unlimited liability. Any request for uncapped liability must be escalated to Legal Counsel for approval.
+Do not accept liability terms that exceed the red-line position without Legal Counsel review.
 
 Would you like me to generate contract language for the Standard Position?`,
     timestamp: "10:24 AM",
+    clause_ref: "NDA-08 — Other Liabilities: Indemnification and Limitation of Liability",
+    position_used: "preferred",
   },
 ];
 
 export default function ChatbotDashboard() {
+  const { openPlaybookClause } = useAuth();
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [activeEscalationId, setActiveEscalationId] = useState<string | null>(null);
+  const [escalationForm, setEscalationForm] = useState<EscalationFormState>({
+    lawyerName: "Legal Counsel",
+    lawyerEmail: "legal.counsel@siemens.com",
+    reason: "",
+  });
+  const [escalationStatus, setEscalationStatus] = useState<Record<string, string>>({});
+  const [escalationSubmitting, setEscalationSubmitting] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const sessionIdRef = useRef(`chat-${Date.now()}`);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -68,7 +88,7 @@ export default function ChatbotDashboard() {
       const shared = params.get("answer");
       if (!shared) return;
       try {
-        const parsed = JSON.parse(atob(shared)) as QuestionAnswer;
+        const parsed = decodeSharePayload<QuestionAnswer>(shared);
         setMessages([
           {
             id: "shared",
@@ -108,7 +128,7 @@ export default function ChatbotDashboard() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:3020/question", {
+      const response = await fetch("/api/backend/question", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -171,17 +191,80 @@ export default function ChatbotDashboard() {
   };
 
   const shareAnswer = async (message: Message) => {
-    const payload = btoa(
-      JSON.stringify({
-        answer: message.content,
-        clause_ref: message.clause_ref ?? "",
-        position_used: message.position_used ?? "",
-        escalation_required: Boolean(message.escalation_required),
-        next_action: message.next_action ?? "",
-      })
-    );
+    const payload = encodeSharePayload({
+      answer: message.content,
+      clause_ref: message.clause_ref ?? "",
+      position_used: message.position_used ?? "",
+      escalation_required: Boolean(message.escalation_required),
+      next_action: message.next_action ?? "",
+    });
     const url = `${window.location.origin}/share?answer=${encodeURIComponent(payload)}`;
     await navigator.clipboard.writeText(url);
+  };
+
+  const questionFor = (message: Message) => {
+    const answerIndex = messages.findIndex((item) => item.id === message.id);
+    if (answerIndex <= 0) return "";
+    for (let index = answerIndex - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") return messages[index].content;
+    }
+    return "";
+  };
+
+  const submitEscalation = async (message: Message) => {
+    setEscalationSubmitting(true);
+    setEscalationStatus((prev) => ({ ...prev, [message.id]: "Creating review item..." }));
+    try {
+      const response = await fetch("/api/backend/escalations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          created_by: {
+            user_id: "local-business-user",
+            display_name: "Business User",
+            email: "business.user@siemens.com",
+            role: "business_user",
+          },
+          created_from: {
+            source: "chat",
+            session_id: sessionIdRef.current,
+            message_id: message.id,
+          },
+          lawyer: {
+            user_id: escalationForm.lawyerEmail || "local-lawyer",
+            display_name: escalationForm.lawyerName,
+            email: escalationForm.lawyerEmail,
+          },
+          question: questionFor(message) || "Shared chat answer",
+          answer: message.content,
+          clause_ref: message.clause_ref ?? "Unknown clause",
+          position_used: message.position_used ?? "preferred",
+          escalation_reason: escalationForm.reason,
+          next_action: message.next_action ?? "Review escalation before responding.",
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const result = (await response.json()) as {
+        notification_result?: { status?: string; message?: string };
+      };
+      const notification = result.notification_result?.status ?? "queued";
+      const note =
+        notification === "failed"
+          ? "Queued for review; notification failed."
+          : `Queued for review; notification ${notification}.`;
+      setEscalationStatus((prev) => ({ ...prev, [message.id]: note }));
+      setActiveEscalationId(null);
+      setEscalationForm((prev) => ({ ...prev, reason: "" }));
+    } catch (err) {
+      setEscalationStatus((prev) => ({
+        ...prev,
+        [message.id]: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setEscalationSubmitting(false);
+    }
   };
 
   return (
@@ -286,7 +369,107 @@ export default function ChatbotDashboard() {
                     <i className="ri-share-line mr-1"></i>
                     Share
                   </button>
+                  {message.clause_ref && (
+                    <button
+                      type="button"
+                      onClick={() => openPlaybookClause(message.clause_ref ?? "")}
+                      className="rounded-lg border border-siemens/30 bg-siemens-pale px-2 py-1 text-xs font-semibold text-siemens-dark"
+                    >
+                      <i className="ri-book-open-line mr-1"></i>
+                      Open clause
+                    </button>
+                  )}
+                  {message.escalation_required && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveEscalationId((current) =>
+                          current === message.id ? null : message.id
+                        )
+                      }
+                      className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700"
+                    >
+                      <i className="ri-user-shared-line mr-1"></i>
+                      Escalate
+                    </button>
+                  )}
                 </div>
+              )}
+              {message.role === "assistant" &&
+                message.escalation_required &&
+                activeEscalationId === message.id && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void submitEscalation(message);
+                    }}
+                    className="mt-3 rounded-lg border border-red-100 bg-red-50/70 p-3"
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="text-xs font-semibold text-red-900">
+                        Lawyer
+                        <input
+                          value={escalationForm.lawyerName}
+                          onChange={(event) =>
+                            setEscalationForm((prev) => ({
+                              ...prev,
+                              lawyerName: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        />
+                      </label>
+                      <label className="text-xs font-semibold text-red-900">
+                        Email
+                        <input
+                          type="email"
+                          value={escalationForm.lawyerEmail}
+                          onChange={(event) =>
+                            setEscalationForm((prev) => ({
+                              ...prev,
+                              lawyerEmail: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        />
+                      </label>
+                    </div>
+                    <label className="mt-2 block text-xs font-semibold text-red-900">
+                      Reason
+                      <textarea
+                        value={escalationForm.reason}
+                        onChange={(event) =>
+                          setEscalationForm((prev) => ({
+                            ...prev,
+                            reason: event.target.value,
+                          }))
+                        }
+                        className="mt-1 h-20 w-full rounded-lg border border-red-100 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-red-400"
+                        placeholder="Counterparty asks for a red-line position"
+                      />
+                    </label>
+                    <div className="mt-3 flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={escalationSubmitting}
+                        className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        Notify lawyer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveEscalationId(null)}
+                        className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              {message.role === "assistant" && escalationStatus[message.id] && (
+                <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+                  {escalationStatus[message.id]}
+                </p>
               )}
               <div
                 className={`text-xs mt-2 ${

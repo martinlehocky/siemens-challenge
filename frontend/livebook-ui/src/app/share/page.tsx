@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { decodeSharePayload } from "@/lib/shareEncoding";
 
 interface SharedAnswer {
   answer: string;
@@ -15,7 +16,7 @@ function readSharedAnswer(): SharedAnswer | null {
   const encoded = new URLSearchParams(window.location.search).get("answer");
   if (!encoded) return null;
   try {
-    return JSON.parse(atob(encoded)) as SharedAnswer;
+    return decodeSharePayload<SharedAnswer>(encoded);
   } catch {
     return null;
   }

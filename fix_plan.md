@@ -1,10 +1,12 @@
 # Fix Plan — Siemens Challenge
 
 ## NEXT:
-OpenSpec implementation complete. Upload PDF fallback fixed. Build/test green.
+OpenSpec implementation complete. Chat escalation review implemented. Build/test green.
 
 ## Priority 1 — Core Features
 
+- [x] chat-escalation-review — manual chat escalation, lawyer notification, review metadata, carousel queue
+  refs: openspec/changes/chat-escalation-review/tasks.md
 - [x] lawyer-dashboard — field-level inline edit + edit-then-approve evolve suggestion
   refs: openspec/changes/lawyer-dashboard/tasks.md
 - [x] playbook-review-flow — replace JSON textarea with explicit 7 required field editors
@@ -29,6 +31,7 @@ OpenSpec implementation complete. Upload PDF fallback fixed. Build/test green.
 
 ## Done
 
+- [x] 2026-04-25 — Chat escalation review queue implemented and verified (`cargo test`, `npm run lint`, `npm run build`)
 - [x] 2026-04-25 — Backend endpoints + tests green (`cargo test`)
 - [x] 2026-04-25 — Frontend dashboard/review/chat integration implemented
 - [x] 2026-04-25 — OpenSpec validation wording fixed for skipped/future requirements

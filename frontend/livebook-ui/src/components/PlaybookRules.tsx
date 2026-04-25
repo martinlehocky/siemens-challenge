@@ -1,307 +1,632 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "../app/context/AuthContext";
+import PlaybookUploadModal from "./PlaybookUploadModal";
 
-type Category = "all" | "liability" | "termination" | "payment" | "ip" | "data" | "warranty";
+const API_BASE = "/api/backend";
 
-interface PlaybookRule {
-  id: string;
-  title: string;
-  category: Category;
-  categoryLabel: string;
-  description: string;
-  standardPosition: string;
-  fallback: string;
-  redLine: string;
-  lastUpdated: string;
+interface Clause {
+  clause_id: string;
+  original_clause_id?: string;
+  name: string;
+  clause_type?: string;
+  law_type?: string;
+  playbook_id?: string;
+  playbook_name?: string;
+  playbook_type?: "opposite_party";
+  party_name?: string;
+  positions?: Record<string, string>;
+  red_line?: string;
+  escalation_trigger?: string;
+  always_escalate?: boolean;
+  keywords?: string[];
+  raw_source_segment?: string;
+  meta?: {
+    version?: number;
+    review_status?: string;
+  };
 }
 
-const CATEGORIES: { value: Category; label: string }[] = [
-  { value: "all", label: "All Rules" },
-  { value: "liability", label: "Liability" },
-  { value: "termination", label: "Termination" },
-  { value: "payment", label: "Payment" },
-  { value: "ip", label: "IP & Licensing" },
-  { value: "data", label: "Data Protection" },
-  { value: "warranty", label: "Warranty" },
-];
+interface PlaybookSummary {
+  id: string;
+  name: string;
+  playbook_type: "opposite_party";
+  party_name: string;
+  law_type?: string;
+  clause_count: number;
+}
 
-const MOCK_RULES: PlaybookRule[] = [
-  {
-    id: "4.2",
-    title: "Liability & Indemnification (EMEA)",
-    category: "liability",
-    categoryLabel: "Liability",
-    description:
-      "Defines liability caps and indemnification obligations for software license agreements in the EMEA region.",
-    standardPosition:
-      "Liability is capped at 100% of the annual license fees for all claims.",
-    fallback:
-      "Cap raised to 200% of annual fees, but only for gross negligence and willful misconduct.",
-    redLine:
-      "Never accept unlimited liability. Any request for uncapped liability must be escalated to Legal Counsel for approval.",
-    lastUpdated: "Apr 20, 2026",
-  },
-  {
-    id: "5.1",
-    title: "Termination & Exit (Germany)",
-    category: "termination",
-    categoryLabel: "Termination",
-    description:
-      "Governs notice periods, termination for convenience, and exit obligations for German contracts.",
-    standardPosition: "6-month notice period for either party.",
-    fallback: "12-month notice period for contracts over €500k ARR.",
-    redLine: "No notice period exceeding 12 months under any circumstance.",
-    lastUpdated: "Apr 18, 2026",
-  },
-  {
-    id: "3.1",
-    title: "Payment Terms (Global)",
-    category: "payment",
-    categoryLabel: "Payment",
-    description:
-      "Standard payment terms, invoicing schedules, and late payment penalties for all global contracts.",
-    standardPosition: "Net 30 days from invoice date.",
-    fallback: "Net 45 days for strategic accounts with >€250k ARR.",
-    redLine: "Never agree to payment terms exceeding 60 days.",
-    lastUpdated: "Apr 15, 2026",
-  },
-  {
-    id: "6.3",
-    title: "Intellectual Property & Licensing",
-    category: "ip",
-    categoryLabel: "IP & Licensing",
-    description:
-      "Ownership, licensing rights, and IP indemnification for customer data and Siemens platforms.",
-    standardPosition:
-      "Customer retains ownership of their data. Siemens retains ownership of the platform and all derivative works.",
-    fallback:
-      "Joint ownership only for custom developments with a separate Statement of Work.",
-    redLine: "Never transfer platform IP or source code to the customer.",
-    lastUpdated: "Apr 12, 2026",
-  },
-  {
-    id: "7.2",
-    title: "Data Localization & GDPR",
-    category: "data",
-    categoryLabel: "Data Protection",
-    description:
-      "Data residency requirements, GDPR compliance, and cross-border data transfer rules.",
-    standardPosition:
-      "All EMEA customer data stored in EU-based data centers (Frankfurt, Dublin).",
-    fallback:
-      "With explicit consent and DPA amendment, data may be processed in approved third countries.",
-    redLine:
-      "No data storage in non-approved jurisdictions without Legal and Compliance sign-off.",
-    lastUpdated: "Apr 10, 2026",
-  },
-  {
-    id: "8.1",
-    title: "Warranty & Support (Hardware)",
-    category: "warranty",
-    categoryLabel: "Warranty",
-    description:
-      "Warranty periods, support SLAs, and maintenance obligations for hardware components.",
-    standardPosition: "12-month warranty from delivery date.",
-    fallback: "24 months for strategic accounts with >€1M annual spend.",
-    redLine: "No warranty period exceeding 36 months.",
-    lastUpdated: "Apr 8, 2026",
-  },
-  {
-    id: "4.1",
-    title: "Liability & Indemnification (Americas)",
-    category: "liability",
-    categoryLabel: "Liability",
-    description:
-      "Liability caps and indemnification for Americas region, including carve-outs for IP infringement.",
-    standardPosition:
-      "Liability capped at 100% of annual fees. IP indemnification capped at 200%.",
-    fallback:
-      "Consequential damages excluded. Direct damages capped at fees paid in preceding 12 months.",
-    redLine:
-      "No unlimited liability. No indemnification for open-source components.",
-    lastUpdated: "Apr 5, 2026",
-  },
-  {
-    id: "5.2",
-    title: "Termination for Cause",
-    category: "termination",
-    categoryLabel: "Termination",
-    description:
-      "Grounds for immediate termination including material breach, insolvency, and force majeure.",
-    standardPosition:
-      "30-day cure period for material breach before termination.",
-    fallback: "15-day cure period for payment breaches only.",
-    redLine: "No cure period for IP infringement or confidentiality breaches.",
-    lastUpdated: "Apr 3, 2026",
-  },
-];
+type ClauseDraft = Pick<
+  Clause,
+  | "name"
+  | "clause_type"
+  | "law_type"
+  | "positions"
+  | "red_line"
+  | "escalation_trigger"
+  | "always_escalate"
+  | "keywords"
+>;
 
-export default function PlaybookRules() {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [activeCategory, setActiveCategory] = useState<Category>("all");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+interface PlaybookRulesProps {
+  readOnly?: boolean;
+}
 
-  const filteredRules = MOCK_RULES.filter((rule) => {
-    const matchesSearch =
-      rule.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      rule.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      rule.id.includes(searchTerm);
-    const matchesCategory =
-      activeCategory === "all" || rule.category === activeCategory;
-    return matchesSearch && matchesCategory;
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(init?.headers ?? {}),
+    },
   });
 
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  return response.json();
+}
+
+function clauseDraft(clause: Clause): ClauseDraft {
+  return {
+    name: clause.name ?? "",
+    clause_type: clause.clause_type ?? "",
+    law_type: clause.law_type ?? "",
+    positions: {
+      preferred: clause.positions?.preferred ?? "",
+      fallback_1: clause.positions?.fallback_1 ?? "",
+      fallback_2: clause.positions?.fallback_2 ?? "",
+    },
+    red_line: clause.red_line ?? "",
+    escalation_trigger: clause.escalation_trigger ?? "",
+    always_escalate: Boolean(clause.always_escalate),
+    keywords: clause.keywords ?? [],
+  };
+}
+
+function normalizeClauseRef(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^\da-z]+/g, " ")
+    .trim();
+}
+
+function identifierCandidates(value: string) {
+  return new Set(
+    value
+      .toLowerCase()
+      .match(/[a-z]+-\d+|\d+(?:\.\d+)*/g) ?? []
+  );
+}
+
+function matchesClauseRef(clause: Clause, clauseRef: string) {
+  const normalizedRef = normalizeClauseRef(clauseRef);
+  const refIdentifiers = identifierCandidates(clauseRef);
+
+  return [clause.clause_id, clause.original_clause_id, clause.name, clause.clause_type]
+    .filter((value): value is string => Boolean(value))
+    .some((value) => {
+      const normalizedValue = normalizeClauseRef(value);
+      const valueIdentifiers = identifierCandidates(value);
+      const hasSharedIdentifier = Array.from(valueIdentifiers).some((identifier) =>
+        refIdentifiers.has(identifier)
+      );
+      return (
+        hasSharedIdentifier ||
+        normalizedRef.includes(normalizedValue) ||
+        normalizedValue.includes(normalizedRef)
+      );
+    });
+}
+
+function formatLabel(value: string) {
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export default function PlaybookRules({ readOnly = false }: PlaybookRulesProps) {
+  const { clearPlaybookClauseSelection, selectedPlaybookClauseRef } = useAuth();
+  const [clauses, setClauses] = useState<Clause[]>([]);
+  const [playbooks, setPlaybooks] = useState<PlaybookSummary[]>([]);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [activePlaybookId, setActivePlaybookId] = useState("all");
+  const [activeLawType, setActiveLawType] = useState("all");
+  const [activePartyName, setActivePartyName] = useState("all");
+  const [activeClauseType, setActiveClauseType] = useState("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedClause, setSelectedClause] = useState<Clause | null>(null);
+  const [draft, setDraft] = useState<ClauseDraft | null>(null);
+  const [showUpload, setShowUpload] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const [clauseList, playbookList] = await Promise.all([
+        apiJson<Clause[]>("/playbook"),
+        apiJson<PlaybookSummary[]>("/playbooks"),
+      ]);
+      setClauses(clauseList);
+      setPlaybooks(playbookList);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadClause = useCallback(async (clauseId: string) => {
+    try {
+      const clause = await apiJson<Clause>(`/playbook/${encodeURIComponent(clauseId)}`);
+      setSelectedId(clauseId);
+      setSelectedClause(clause);
+      setDraft(clauseDraft(clause));
+      setNotice(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const openClauseFromRef = useCallback(
+    (clauseRef: string) => {
+      const clause = clauses.find((item) => matchesClauseRef(item, clauseRef));
+      if (!clause || selectedId === clause.clause_id) return;
+      setActivePlaybookId(clause.playbook_id ?? "all");
+      setActiveLawType(clause.law_type ?? "all");
+      setActivePartyName(clause.party_name ?? "all");
+      setActiveClauseType(clause.clause_type || clause.name || "all");
+      clearPlaybookClauseSelection();
+      void loadClause(clause.clause_id);
+    },
+    [clauses, clearPlaybookClauseSelection, loadClause, selectedId]
+  );
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      void refresh();
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!selectedPlaybookClauseRef || clauses.length === 0) return;
+    const timeout = window.setTimeout(() => {
+      openClauseFromRef(selectedPlaybookClauseRef);
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [clauses.length, openClauseFromRef, selectedPlaybookClauseRef]);
+
+  const clauseTypes = useMemo(() => {
+    const values = new Set(
+      clauses
+        .map((clause) => clause.clause_type || clause.name)
+        .filter((value): value is string => Boolean(value))
+    );
+    return Array.from(values).sort((a, b) => a.localeCompare(b));
+  }, [clauses]);
+
+  const partyNames = useMemo(() => {
+    const values = new Set(
+      clauses
+        .map((clause) => clause.party_name)
+        .filter((value): value is string => Boolean(value))
+    );
+    return Array.from(values).sort((a, b) => a.localeCompare(b));
+  }, [clauses]);
+
+  const lawTypes = useMemo(() => {
+    const values = new Set(
+      clauses
+        .map((clause) => clause.law_type)
+        .filter((value): value is string => Boolean(value))
+    );
+    return Array.from(values).sort((a, b) => a.localeCompare(b));
+  }, [clauses]);
+
+  const filteredClauses = useMemo(() => {
+    const needle = searchTerm.trim().toLowerCase();
+    return clauses.filter((clause) => {
+      const haystack = [
+        clause.clause_id,
+        clause.original_clause_id,
+        clause.name,
+        clause.clause_type,
+        clause.law_type,
+        clause.playbook_name,
+        clause.party_name,
+        clause.positions?.preferred,
+        clause.red_line,
+        ...(clause.keywords ?? []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      const matchesSearch = !needle || haystack.includes(needle);
+      const matchesPlaybook =
+        activePlaybookId === "all" || clause.playbook_id === activePlaybookId;
+      const matchesParty =
+        activePartyName === "all" || clause.party_name === activePartyName;
+      const matchesLawType =
+        activeLawType === "all" || clause.law_type === activeLawType;
+      const matchesClauseType =
+        activeClauseType === "all" || (clause.clause_type || clause.name) === activeClauseType;
+      return (
+        matchesSearch &&
+        matchesPlaybook &&
+        matchesLawType &&
+        matchesParty &&
+        matchesClauseType
+      );
+    });
+  }, [
+    activeClauseType,
+    activeLawType,
+    activePartyName,
+    activePlaybookId,
+    clauses,
+    searchTerm,
+  ]);
+
+  function updateDraftField<K extends keyof ClauseDraft>(field: K, value: ClauseDraft[K]) {
+    setDraft((current) => (current ? { ...current, [field]: value } : current));
+  }
+
+  function updatePositionField(field: "preferred" | "fallback_1" | "fallback_2", value: string) {
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            positions: {
+              preferred: current.positions?.preferred ?? "",
+              fallback_1: current.positions?.fallback_1 ?? "",
+              fallback_2: current.positions?.fallback_2 ?? "",
+              [field]: value,
+            },
+          }
+        : current
+    );
+  }
+
+  async function saveDraft() {
+    if (readOnly || !selectedClause || !draft) return;
+    setIsSaving(true);
+    setNotice(null);
+    try {
+      const updated = await apiJson<Clause>(
+        `/playbook/${encodeURIComponent(selectedClause.clause_id)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(draft),
+        }
+      );
+      setSelectedClause(updated);
+      setDraft(clauseDraft(updated));
+      setNotice("Clause updated.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
+    <div className="flex h-screen flex-col bg-gray-50">
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Playbook Rules</h2>
           <p className="text-sm text-slate-500">
-            Browse and search the legal playbook rule library
+            {readOnly
+              ? "Switch opposite-party playbooks, filter clauses, and view approved fields"
+              : "Switch opposite-party playbooks, filter clauses, and update fields"}
           </p>
         </div>
-        <div className="text-xs text-slate-500">
-          {MOCK_RULES.length} rules in library
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-500">
+            {filteredClauses.length} of {clauses.length} clauses
+          </span>
+          {readOnly ? (
+            <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600">
+              Read-only
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowUpload(true)}
+              className="rounded-lg bg-siemens px-4 py-2 text-sm font-semibold text-white hover:bg-siemens-dark"
+            >
+              <i className="ri-upload-cloud-2-line mr-2" />
+              New playbook
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Search & Filters */}
-      <div className="bg-white border-b border-slate-200 px-6 py-3 space-y-3 flex-shrink-0">
-        <div className="relative max-w-md">
-          <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search rules by ID, title, or keyword..."
-            className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens transition-all"
-          />
+      <div className="shrink-0 space-y-3 border-b border-slate-200 bg-white px-6 py-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(220px,1fr)_240px_220px_220px_220px]">
+          <div className="relative">
+            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Search clauses, positions, red lines, keywords..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-sm text-slate-900 outline-none transition-all focus:border-siemens focus:ring-2 focus:ring-siemens/20"
+            />
+          </div>
+          <select
+            value={activePlaybookId}
+            onChange={(event) => setActivePlaybookId(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            <option value="all">All playbooks</option>
+            {playbooks.map((playbook) => (
+              <option key={playbook.id} value={playbook.id}>
+                {playbook.name} ({playbook.law_type ?? "General Commercial"})
+              </option>
+            ))}
+          </select>
+          <select
+            value={activeLawType}
+            onChange={(event) => setActiveLawType(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            <option value="all">All law types</option>
+            {lawTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+          <select
+            value={activePartyName}
+            onChange={(event) => setActivePartyName(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            <option value="all">All opposite parties</option>
+            {partyNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={activeClauseType}
+            onChange={(event) => setActiveClauseType(event.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-siemens"
+          >
+            <option value="all">All clause types</option>
+            {clauseTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat.value}
-              onClick={() => setActiveCategory(cat.value)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                activeCategory === cat.value
-                  ? "bg-siemens text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-        </div>
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </div>
+        )}
       </div>
 
-      {/* Rules Grid */}
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="max-w-5xl mx-auto">
-          {filteredRules.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-64 text-center">
-              <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mb-3">
-                <i className="ri-search-line text-xl text-slate-400"></i>
-              </div>
-              <h3 className="text-base font-semibold text-slate-900 mb-1">
-                No rules found
-              </h3>
-              <p className="text-sm text-slate-500">
-                Try adjusting your search or filter criteria.
-              </p>
+      <main className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[minmax(360px,480px)_1fr]">
+        <section className="min-h-0 overflow-y-auto border-r border-slate-200 bg-white">
+          {isLoading && clauses.length === 0 ? (
+            <div className="p-6 text-sm text-slate-500">Loading playbooks...</div>
+          ) : filteredClauses.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-8 text-center text-sm text-slate-500">
+              No clauses match the current filters.
             </div>
-          )}
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {filteredRules.map((rule) => (
-              <div
-                key={rule.id}
-                className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
-              >
-                <div className="px-5 py-4">
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-siemens bg-siemens-pale px-2 py-1 rounded">
-                        {rule.id}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        {rule.lastUpdated}
-                      </span>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredClauses.map((clause) => (
+                <button
+                  key={clause.clause_id}
+                  type="button"
+                  onClick={() => loadClause(clause.clause_id)}
+                  className={`w-full px-5 py-4 text-left transition-colors hover:bg-slate-50 ${
+                    selectedId === clause.clause_id ? "bg-siemens-pale/60" : ""
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{clause.name}</p>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+                        {clause.positions?.preferred ?? "No preferred position"}
+                      </p>
                     </div>
-                    <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded-full">
-                      {rule.categoryLabel}
+                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">
+                      {clause.clause_type ?? "General"}
                     </span>
                   </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
+                    <span className="font-mono">{clause.original_clause_id ?? clause.clause_id}</span>
+                    <span>{clause.playbook_name ?? "Default Playbook"}</span>
+                    <span>{clause.law_type ?? "General Commercial"}</span>
+                    <span>{clause.party_name ?? "Opposite party"}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
 
-                  <h3 className="text-base font-semibold text-slate-900 mb-1">
-                    {rule.title}
-                  </h3>
-                  <p className="text-sm text-slate-500 mb-4 leading-relaxed">
-                    {rule.description}
-                  </p>
-
-                  <button
-                    onClick={() =>
-                      setExpandedId(expandedId === rule.id ? null : rule.id)
-                    }
-                    className="flex items-center gap-1.5 text-sm font-medium text-siemens hover:text-siemens-dark transition-colors"
-                  >
-                    <i
-                      className={`ri-arrow-down-s-line transition-transform ${
-                        expandedId === rule.id ? "rotate-180" : ""
-                      }`}
-                    ></i>
-                    {expandedId === rule.id
-                      ? "Hide Positions"
-                      : "View Positions"}
-                  </button>
+        <section className="min-h-0 overflow-y-auto p-6">
+          {!selectedClause || !draft ? (
+            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-sm text-slate-500">
+              {readOnly
+                ? "Select a clause to view every field."
+                : "Select a clause to view and update every field."}
+            </div>
+          ) : (
+            <div className="mx-auto max-w-5xl space-y-5">
+              <div className="rounded-lg border border-slate-200 bg-white p-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-xs text-slate-500">
+                      {selectedClause.original_clause_id ?? selectedClause.clause_id}
+                    </p>
+                    <h1 className="mt-1 text-2xl font-semibold text-slate-900">
+                      {selectedClause.name}
+                    </h1>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {selectedClause.playbook_name ?? "Default Playbook"} ·{" "}
+                      {selectedClause.law_type ?? "General Commercial"} ·{" "}
+                      {selectedClause.party_name ?? "Opposite party"} · v
+                      {selectedClause.meta?.version ?? 1}
+                    </p>
+                  </div>
+                  {readOnly ? (
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
+                      Read-only access
+                    </span>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDraft(clauseDraft(selectedClause))}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveDraft}
+                        disabled={isSaving}
+                        className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                      >
+                        {isSaving ? "Saving..." : "Save changes"}
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {expandedId === rule.id && (
-                  <div className="px-5 pb-5 border-t border-slate-100 bg-slate-50/50 space-y-3">
-                    <div className="pt-3">
-                      <div className="flex items-center gap-2 mb-1">
-                        <div className="w-2 h-2 rounded-full bg-siemens"></div>
-                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                          Standard Position
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-800 pl-4 leading-relaxed">
-                        {rule.standardPosition}
-                      </p>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <div className="w-2 h-2 rounded-full bg-amber-500"></div>
-                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                          Fallback
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-800 pl-4 leading-relaxed">
-                        {rule.fallback}
-                      </p>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <div className="w-2 h-2 rounded-full bg-red-500"></div>
-                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                          Red Line
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-800 pl-4 leading-relaxed">
-                        {rule.redLine}
-                      </p>
-                    </div>
+                {notice && (
+                  <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                    {notice}
                   </div>
                 )}
               </div>
-            ))}
-          </div>
-        </div>
-      </div>
+
+              <div className="rounded-lg border border-slate-200 bg-white p-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-500">
+                    Name
+                    <input
+                      value={draft.name ?? ""}
+                      onChange={(event) => updateDraftField("name", event.target.value)}
+                      readOnly={readOnly}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-500">
+                    Clause type
+                    <input
+                      value={draft.clause_type ?? ""}
+                      onChange={(event) => updateDraftField("clause_type", event.target.value)}
+                      readOnly={readOnly}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-500">
+                    Law type
+                    <input
+                      value={draft.law_type ?? ""}
+                      onChange={(event) => updateDraftField("law_type", event.target.value)}
+                      readOnly={readOnly}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-500 md:col-span-2">
+                    Keywords
+                    <input
+                      value={(draft.keywords ?? []).join(", ")}
+                      onChange={(event) =>
+                        updateDraftField(
+                          "keywords",
+                          event.target.value
+                            .split(",")
+                            .map((item) => item.trim())
+                            .filter(Boolean)
+                        )
+                      }
+                      readOnly={readOnly}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  {(["preferred", "fallback_1", "fallback_2"] as const).map((field) => (
+                    <label key={field} className="text-xs font-semibold text-slate-500">
+                      {formatLabel(field)}
+                      <textarea
+                        value={draft.positions?.[field] ?? ""}
+                        onChange={(event) => updatePositionField(field, event.target.value)}
+                        readOnly={readOnly}
+                        className="mt-1 h-28 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                      />
+                    </label>
+                  ))}
+                  <label className="text-xs font-semibold text-slate-500">
+                    Red line
+                    <textarea
+                      value={draft.red_line ?? ""}
+                      onChange={(event) => updateDraftField("red_line", event.target.value)}
+                      readOnly={readOnly}
+                      className="mt-1 h-28 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-500 md:col-span-2">
+                    Escalation trigger
+                    <textarea
+                      value={draft.escalation_trigger ?? ""}
+                      onChange={(event) =>
+                        updateDraftField("escalation_trigger", event.target.value)
+                      }
+                      readOnly={readOnly}
+                      className="mt-1 h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-siemens"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.always_escalate)}
+                      onChange={(event) =>
+                        updateDraftField("always_escalate", event.target.checked)
+                      }
+                      disabled={readOnly}
+                      className="h-4 w-4"
+                    />
+                    Always escalate
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-white p-5">
+                <h3 className="font-semibold text-slate-900">Source Excerpt</h3>
+                <p className="mt-3 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+                  {selectedClause.raw_source_segment || "No source text available"}
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+
+      {!readOnly && showUpload && (
+        <PlaybookUploadModal
+          onUploadComplete={() => {
+            setShowUpload(false);
+            void refresh();
+          }}
+          onClose={() => setShowUpload(false)}
+        />
+      )}
     </div>
   );
 }

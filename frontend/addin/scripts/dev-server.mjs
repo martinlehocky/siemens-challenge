@@ -72,7 +72,7 @@ function proxyToBackend(req, res) {
   const backendPath = req.url.replace(/^\/api/, "");
   const proxy = http.request(
     {
-      hostname: "localhost",
+      hostname: "127.0.0.1",
       port: 3000,
       path: backendPath,
       method: req.method,
@@ -85,7 +85,9 @@ function proxyToBackend(req, res) {
   );
   proxy.on("error", (error) => {
     res.writeHead(502, { "content-type": "text/plain" });
-    res.end(`Backend unavailable: ${error.message}`);
+    res.end(
+      `Backend unavailable. Start it with: cd ../../backend && cargo run. ${error.message}`,
+    );
   });
   req.pipe(proxy);
 }

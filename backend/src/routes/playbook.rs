@@ -3587,11 +3587,12 @@ async fn build_playbook_json_with_openai(
     );
 
     let client = reqwest::Client::new();
+    let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-5.5".to_string());
     let response = client
         .post("https://api.openai.com/v1/responses")
         .bearer_auth(api_key)
         .json(&json!({
-            "model": "gpt-4o-mini",
+            "model": model,
             "input": prompt,
         }))
         .send()

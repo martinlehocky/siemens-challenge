@@ -20,7 +20,7 @@ use crate::routes::escalation::{
 use crate::routes::evolve::run_evolve_analysis;
 
 const REVIEW_STORE_PATH: &str = "tabular_reviews.json";
-const DEFAULT_OPENAI_TABULAR_MODEL: &str = "gpt-4o-mini";
+const DEFAULT_OPENAI_TABULAR_MODEL: &str = "gpt-5.5";
 const MAX_CONTRACT_PROMPT_CHARS: usize = 18_000;
 const OPENAI_TABULAR_TIMEOUT_SECS: u64 = 8;
 

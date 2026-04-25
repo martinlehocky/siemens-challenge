@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ChatProvider } from "./context/ChatContext";
 import SignInView from "../components/SignInView";
 import Sidebar from "../components/Sidebar";
 import ChatbotDashboard from "../components/ChatbotDashboard";
@@ -11,7 +12,7 @@ import PlaybookRules from "../components/PlaybookRules";
 import PlaybookHistory from "../components/PlaybookHistory";
 import PlaybookUploadModal from "../components/PlaybookUploadModal";
 
-function AppShell() {
+function AppShell({ refreshKey }: { refreshKey: number }) {
   const { userRole, currentView } = useAuth();
 
   if (userRole === null) {
@@ -25,7 +26,7 @@ function AppShell() {
       case "history":
         return <PastQueries />;
       case "playbook":
-        return <PlaybookRules />;
+        return <PlaybookRules refreshKey={refreshKey} />;
       case "versionHistory":
         return <PlaybookHistory />;
       default:
@@ -45,14 +46,22 @@ function AppShell() {
 
 export default function Home() {
   const [uploadComplete, setUploadComplete] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   return (
     <>
       {!uploadComplete && (
-        <PlaybookUploadModal onUploadComplete={() => setUploadComplete(true)} />
+        <PlaybookUploadModal
+          onUploadComplete={() => {
+            setUploadComplete(true);
+            setRefreshKey((k) => k + 1);
+          }}
+        />
       )}
       <AuthProvider>
-        <AppShell />
+        <ChatProvider>
+          <AppShell refreshKey={refreshKey} />
+        </ChatProvider>
       </AuthProvider>
     </>
   );

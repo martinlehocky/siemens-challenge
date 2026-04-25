@@ -6,6 +6,45 @@ use tokio::{fs, io::AsyncWriteExt, process::Command};
 use tracing::{info, instrument, warn};
 
 #[utoipa::path(
+    get,
+    path = "/playbook",
+    responses(
+        (status = 200, description = "Current playbook JSON.", body = Value),
+        (status = 404, description = "Playbook has not been uploaded yet."),
+        (status = 500, description = "Server-side processing failure.")
+    ),
+    tag = "Playbook"
+)]
+#[instrument]
+pub async fn get_playbook() -> Result<Json<Value>, (StatusCode, String)> {
+    let content = match fs::read_to_string("playbook/playbook.json").await {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err((
+                StatusCode::NOT_FOUND,
+                "playbook has not been uploaded yet".to_string(),
+            ));
+        }
+        Err(err) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("failed to read playbook JSON file: {err}"),
+            ));
+        }
+    };
+
+    let playbook: Value = serde_json::from_str(&content).map_err(|err| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("existing playbook JSON is invalid: {err}"),
+        )
+    })?;
+
+    info!("serving playbook json");
+    Ok(Json(playbook))
+}
+
+#[utoipa::path(
     post,
     path = "/playbook",
     request_body(

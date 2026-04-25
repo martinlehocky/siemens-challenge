@@ -1,89 +1,10 @@
 "use client";
 
 import { useState } from "react";
-
-interface PastQuery {
-  id: string;
-  date: string;
-  question: string;
-  ruleId: string;
-  ruleTitle: string;
-  status: "resolved" | "escalated";
-  aiResponse: string;
-  askedBy: string;
-}
-
-const MOCK_QUERIES: PastQuery[] = [
-  {
-    id: "Q-1042",
-    date: "Today, 10:24 AM",
-    question: "What is the liability cap for software license agreements in EMEA?",
-    ruleId: "4.2",
-    ruleTitle: "Liability & Indemnification (EMEA)",
-    status: "resolved",
-    aiResponse:
-      "According to Playbook Rule 4.2, liability is capped at 100% of annual license fees (Standard Position). Fallback: 200% for gross negligence. Red Line: Never accept unlimited liability.",
-    askedBy: "Thomas M. — Procurement",
-  },
-  {
-    id: "Q-1041",
-    date: "Yesterday, 4:15 PM",
-    question: "Can we agree to a 24-month notice period for contract termination in Germany?",
-    ruleId: "5.1",
-    ruleTitle: "Termination & Exit (Germany)",
-    status: "escalated",
-    aiResponse:
-      "Standard Position: 6-month notice period. Fallback: 12 months for contracts over €500k ARR. Red Line: No notice period exceeding 12 months. This query was escalated to Legal Counsel because the customer insisted on 24 months.",
-    askedBy: "Sarah K. — Sales",
-  },
-  {
-    id: "Q-1040",
-    date: "Yesterday, 11:30 AM",
-    question: "What is our standard payment term for SaaS contracts?",
-    ruleId: "3.1",
-    ruleTitle: "Payment Terms (Global)",
-    status: "resolved",
-    aiResponse:
-      "Standard Position: Net 30 days. Fallback: Net 45 days for strategic accounts. Red Line: Never agree to payment terms exceeding 60 days.",
-    askedBy: "Michael B. — Finance",
-  },
-  {
-    id: "Q-1039",
-    date: "Apr 23, 2:45 PM",
-    question: "Can we accept customer-owned IP in our SaaS platform?",
-    ruleId: "6.3",
-    ruleTitle: "Intellectual Property & Licensing",
-    status: "resolved",
-    aiResponse:
-      "Standard Position: Customer retains ownership of their data. Siemens retains ownership of the platform and all derivative works. Fallback: Joint ownership only for custom developments with separate SOW. Red Line: Never transfer platform IP to customer.",
-    askedBy: "Lisa H. — Product",
-  },
-  {
-    id: "Q-1038",
-    date: "Apr 22, 9:20 AM",
-    question: "Customer wants us to store data in China. Is this compliant?",
-    ruleId: "7.2",
-    ruleTitle: "Data Localization & GDPR",
-    status: "escalated",
-    aiResponse:
-      "Standard Position: All EMEA customer data stored in EU-based data centers (Frankfurt, Dublin). Fallback: With explicit consent and DPA amendment, data may be processed in approved third countries. Red Line: No data storage in non-approved jurisdictions without Legal and Compliance sign-off.",
-    askedBy: "David R. — IT Security",
-  },
-  {
-    id: "Q-1037",
-    date: "Apr 21, 3:10 PM",
-    question: "What is our warranty period for hardware components?",
-    ruleId: "8.1",
-    ruleTitle: "Warranty & Support (Hardware)",
-    status: "resolved",
-    aiResponse:
-      "Standard Position: 12-month warranty from delivery date. Fallback: 24 months for strategic accounts with >€1M annual spend. Red Line: No warranty period exceeding 36 months.",
-    askedBy: "Anna P. — Operations",
-  },
-];
+import { useAuth } from "../app/context/AuthContext";
 
 export default function PastQueries() {
-  const [queries] = useState<PastQuery[]>(MOCK_QUERIES);
+  const { queries } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState<"all" | "resolved" | "escalated">("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -91,7 +12,7 @@ export default function PastQueries() {
   const filteredQueries = queries.filter((q) => {
     const matchesSearch =
       q.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      q.ruleTitle.toLowerCase().includes(searchTerm.toLowerCase());
+      q.aiResponse.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesFilter = filter === "all" || q.status === filter;
     return matchesSearch && matchesFilter;
   });
@@ -127,7 +48,7 @@ export default function PastQueries() {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search questions, rules, or keywords..."
+            placeholder="Search questions or AI responses..."
             className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-siemens/20 focus:border-siemens transition-all"
           />
         </div>
@@ -157,10 +78,12 @@ export default function PastQueries() {
                 <i className="ri-search-line text-xl text-slate-400"></i>
               </div>
               <h3 className="text-base font-semibold text-slate-900 mb-1">
-                No queries found
+                {queries.length === 0 ? "No queries yet" : "No queries found"}
               </h3>
               <p className="text-sm text-slate-500">
-                Try adjusting your search or filter criteria.
+                {queries.length === 0
+                  ? "Ask a question in the Livebook Chat to see it here."
+                  : "Try adjusting your search or filter criteria."}
               </p>
             </div>
           )}
@@ -212,16 +135,6 @@ export default function PastQueries() {
                   <h3 className="text-sm font-semibold text-slate-900 leading-snug mb-1">
                     {query.question}
                   </h3>
-                  <div className="flex items-center gap-3 text-xs text-slate-500">
-                    <span className="flex items-center gap-1">
-                      <i className="ri-book-open-line"></i>
-                      Rule {query.ruleId}: {query.ruleTitle}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <i className="ri-user-line"></i>
-                      {query.askedBy}
-                    </span>
-                  </div>
                 </div>
                 <div className="flex-shrink-0 mt-1">
                   <i
@@ -242,7 +155,7 @@ export default function PastQueries() {
                       <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
                         AI Response
                       </p>
-                      <p className="text-sm text-slate-800 leading-relaxed">
+                      <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
                         {query.aiResponse}
                       </p>
                     </div>

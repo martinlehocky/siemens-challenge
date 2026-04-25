@@ -10,13 +10,32 @@ pub struct QuestionParams {
     pub q: String,
 }
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Applicability {
     Yes,
     No,
     Maybe,
     NA,
+}
+
+impl<'de> serde::Deserialize<'de> for Applicability {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        match s.as_str() {
+            "yes" => Ok(Applicability::Yes),
+            "no" => Ok(Applicability::No),
+            "maybe" => Ok(Applicability::Maybe),
+            "na" | "NA" | "n/a" | "N/A" => Ok(Applicability::NA),
+            _ => Err(serde::de::Error::unknown_variant(
+                &s,
+                &["yes", "no", "maybe", "na"],
+            )),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]

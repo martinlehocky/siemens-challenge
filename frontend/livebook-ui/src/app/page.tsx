@@ -10,6 +10,7 @@ import PastQueries from "../components/PastQueries";
 import PlaybookRules from "../components/PlaybookRules";
 import PlaybookHistory from "../components/PlaybookHistory";
 import PlaybookUploadModal from "../components/PlaybookUploadModal";
+import ReviewPage from "./review/page";
 
 function AppShell() {
   const { userRole, currentView } = useAuth();
@@ -28,6 +29,8 @@ function AppShell() {
         return <PlaybookRules />;
       case "versionHistory":
         return <PlaybookHistory />;
+      case "review":
+        return userRole === "lawyer" ? <ReviewPage /> : <ChatbotDashboard />;
       default:
         return userRole === "business" ? <ChatbotDashboard /> : <LawyerDashboard />;
     }

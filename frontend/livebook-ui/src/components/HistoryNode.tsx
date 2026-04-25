@@ -1,8 +1,6 @@
 "use client";
 
-import { Handle, Position } from "@xyflow/react";
-
-interface HistoryNodeData {
+export interface HistoryNodeData {
   version: string;
   date: string;
   author: string;
@@ -12,31 +10,25 @@ interface HistoryNodeData {
 
 interface HistoryNodeProps {
   data: HistoryNodeData;
+  canRevert: boolean;
 }
 
-export default function HistoryNode({ data }: HistoryNodeProps) {
+export default function HistoryNode({ data, canRevert }: HistoryNodeProps) {
   const handleRevert = () => {
     alert(`Reverted to ${data.version} — mock action (no backend)`);
   };
 
   return (
     <div
-      className={`w-80 bg-white rounded-xl shadow-sm transition-all ${
+      className={`w-80 rounded-lg bg-white shadow-sm transition-all ${
         data.isActive
-          ? "border-2 border-siemens ring-2 ring-siemens/20 border-l-4 border-l-siemens"
+          ? "border-2 border-siemens border-l-4 border-l-siemens ring-2 ring-siemens/20"
           : "border border-slate-200 border-l-4 border-l-slate-300"
       }`}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!bg-slate-300 !w-2 !h-2"
-      />
-
       <div className="p-5">
-        {/* Header: Version Badge + Active Indicator */}
-        <div className="flex items-center justify-between mb-2">
-          <span className="bg-siemens-pale text-siemens-dark font-mono font-bold text-xs px-2.5 py-1 rounded">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="rounded bg-siemens-pale px-2.5 py-1 font-mono text-xs font-bold text-siemens-dark">
             {data.version}
           </span>
           {data.isActive && (
@@ -47,33 +39,24 @@ export default function HistoryNode({ data }: HistoryNodeProps) {
           )}
         </div>
 
-        {/* Date & Author */}
-        <p className="text-xs text-slate-500 mb-3">
+        <p className="mb-3 text-xs text-slate-500">
           {data.date} • {data.author}
         </p>
 
-        {/* Change Summary */}
-        <p className="text-sm text-slate-700 leading-relaxed mb-4">
+        <p className="mb-4 text-sm leading-relaxed text-slate-700">
           {data.summary}
         </p>
 
-        {/* Revert Button */}
-        {!data.isActive && (
+        {canRevert && (
           <button
             onClick={handleRevert}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-siemens transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-siemens"
           >
             <i className="ri-arrow-go-back-line"></i>
             Revert to this version
           </button>
         )}
       </div>
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!bg-slate-300 !w-2 !h-2"
-      />
     </div>
   );
 }

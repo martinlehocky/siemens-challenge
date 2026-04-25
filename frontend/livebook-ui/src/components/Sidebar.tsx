@@ -13,6 +13,7 @@ export default function Sidebar() {
 
   const lawyerNavItems = [
     ...baseNavItems,
+    { icon: "ri-checkbox-multiple-line", label: "Review Queue", view: "review" as const },
     { icon: "ri-git-commit-line", label: "Version History", view: "versionHistory" as const },
   ];
 

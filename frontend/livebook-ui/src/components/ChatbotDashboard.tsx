@@ -7,6 +7,18 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  clause_ref?: string;
+  position_used?: string;
+  escalation_required?: boolean;
+  next_action?: string;
+}
+
+interface QuestionAnswer {
+  answer: string;
+  clause_ref: string;
+  position_used: string;
+  escalation_required: boolean;
+  next_action: string;
 }
 
 const INITIAL_MESSAGES: Message[] = [
@@ -39,6 +51,7 @@ Would you like me to generate contract language for the Standard Position?`,
 export default function ChatbotDashboard() {
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -49,7 +62,33 @@ export default function ChatbotDashboard() {
     scrollToBottom();
   }, [messages]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const shared = params.get("answer");
+      if (!shared) return;
+      try {
+        const parsed = JSON.parse(atob(shared)) as QuestionAnswer;
+        setMessages([
+          {
+            id: "shared",
+            role: "assistant",
+            content: parsed.answer,
+            timestamp: "Shared",
+            clause_ref: parsed.clause_ref,
+            position_used: parsed.position_used,
+            escalation_required: parsed.escalation_required,
+            next_action: parsed.next_action,
+          },
+        ]);
+      } catch {
+        // Ignore malformed shared links.
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
 
@@ -63,22 +102,86 @@ export default function ChatbotDashboard() {
       }),
     };
 
+    const priorMessages = messages;
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
+    setLoading(true);
 
-    // Simulate AI response
-    setTimeout(() => {
+    try {
+      const response = await fetch("http://localhost:3020/question", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          q: userMessage.content,
+          history: priorMessages.map((message) => ({
+            role: message.role,
+            content: message.content,
+          })),
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const answer = (await response.json()) as QuestionAnswer;
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: `I've found the relevant playbook rule for your question. Let me know if you need the full contract clause or want to escalate this to Legal Counsel for a tailored review.`,
+        content: answer.answer,
         timestamp: new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
         }),
+        clause_ref: answer.clause_ref,
+        position_used: answer.position_used,
+        escalation_required: answer.escalation_required,
+        next_action: answer.next_action,
       };
       setMessages((prev) => [...prev, assistantMessage]);
-    }, 1200);
+    } catch (err) {
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: err instanceof Error ? err.message : String(err),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        escalation_required: true,
+        next_action: "Ask Legal Counsel before relying on this answer.",
+      };
+      setMessages((prev) => [...prev, assistantMessage]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatAnswer = (message: Message) =>
+    [
+      message.content,
+      message.clause_ref ? `Clause: ${message.clause_ref}` : null,
+      message.position_used ? `Position: ${message.position_used}` : null,
+      `Escalation: ${message.escalation_required ? "required" : "not required"}`,
+      message.next_action ? `Next action: ${message.next_action}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const copyAnswer = async (message: Message) => {
+    await navigator.clipboard.writeText(formatAnswer(message));
+  };
+
+  const shareAnswer = async (message: Message) => {
+    const payload = btoa(
+      JSON.stringify({
+        answer: message.content,
+        clause_ref: message.clause_ref ?? "",
+        position_used: message.position_used ?? "",
+        escalation_required: Boolean(message.escalation_required),
+        next_action: message.next_action ?? "",
+      })
+    );
+    const url = `${window.location.origin}/share?answer=${encodeURIComponent(payload)}`;
+    await navigator.clipboard.writeText(url);
   };
 
   return (
@@ -133,6 +236,12 @@ export default function ChatbotDashboard() {
                   : "bg-white border border-slate-200 text-slate-800 rounded-bl-md shadow-sm"
               }`}
             >
+              {message.role === "assistant" && message.escalation_required && (
+                <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
+                  <i className="ri-alarm-warning-line mr-2"></i>
+                  Escalation required
+                </div>
+              )}
               <div className="whitespace-pre-wrap">
                 {message.content.split("**").map((part, i) =>
                   i % 2 === 1 ? (
@@ -144,6 +253,41 @@ export default function ChatbotDashboard() {
                   )
                 )}
               </div>
+              {message.role === "assistant" && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {message.clause_ref && (
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-600">
+                      {message.clause_ref}
+                    </span>
+                  )}
+                  {message.position_used && (
+                    <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2 py-1 text-xs font-semibold text-cyan-700">
+                      {message.position_used}
+                    </span>
+                  )}
+                  {message.next_action && (
+                    <p className="w-full rounded-lg bg-siemens-pale px-3 py-2 text-xs font-semibold text-siemens-dark">
+                      {message.next_action}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => copyAnswer(message)}
+                    className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-500"
+                  >
+                    <i className="ri-file-copy-line mr-1"></i>
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => shareAnswer(message)}
+                    className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-500"
+                  >
+                    <i className="ri-share-line mr-1"></i>
+                    Share
+                  </button>
+                </div>
+              )}
               <div
                 className={`text-xs mt-2 ${
                   message.role === "user"
@@ -187,10 +331,10 @@ export default function ChatbotDashboard() {
           </div>
           <button
             type="submit"
-            disabled={!input.trim()}
+            disabled={!input.trim() || loading}
             className="flex-shrink-0 w-12 h-12 rounded-xl bg-siemens text-white flex items-center justify-center hover:bg-siemens-dark disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
           >
-            <i className="ri-send-plane-fill text-lg"></i>
+            <i className={`${loading ? "ri-loader-4-line animate-spin" : "ri-send-plane-fill"} text-lg`}></i>
           </button>
         </form>
         <p className="text-center text-xs text-slate-400 mt-3">

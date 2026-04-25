@@ -1,140 +1,54 @@
 "use client";
 
-import { useCallback } from "react";
-import {
-  ReactFlow,
-  Background,
-  BackgroundVariant,
-  type Node,
-  type Edge,
-  type NodeTypes,
-  useNodesState,
-  useEdgesState,
-  ReactFlowProvider,
-  type ReactFlowInstance,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import HistoryNode from "./HistoryNode";
+import HistoryNode, { type HistoryNodeData } from "./HistoryNode";
 
-const nodeTypes: NodeTypes = {
-  historyNode: HistoryNode,
-};
-
-const INITIAL_NODES: Node[] = [
+const HISTORY_ITEMS: HistoryNodeData[] = [
   {
-    id: "n1",
-    type: "historyNode",
-    position: { x: 60, y: 240 },
-    data: {
-      version: "v1.0",
-      date: "Apr 15, 2026",
-      author: "System Generated",
-      summary:
-        "Initial Excel Playbook Upload — baseline legal positions extracted from legacy spreadsheet.",
-      isActive: false,
-    },
+    version: "v1.0",
+    date: "Apr 15, 2026",
+    author: "System Generated",
+    summary:
+      "Initial Excel Playbook Upload — baseline legal positions extracted from legacy spreadsheet.",
+    isActive: false,
   },
   {
-    id: "n2",
-    type: "historyNode",
-    position: { x: 480, y: 240 },
-    data: {
-      version: "v1.1",
-      date: "Apr 20, 2026",
-      author: "Approved by A. Müller",
-      summary:
-        "Added GDPR Data Processing Fallbacks in response to updated Schrems II guidance.",
-      isActive: false,
-    },
+    version: "v1.1",
+    date: "Apr 20, 2026",
+    author: "Approved by A. Müller",
+    summary:
+      "Added GDPR Data Processing Fallbacks in response to updated Schrems II guidance.",
+    isActive: false,
   },
   {
-    id: "n3",
-    type: "historyNode",
-    position: { x: 900, y: 240 },
-    data: {
-      version: "v1.2",
-      date: "Apr 24, 2026",
-      author: "Approved by J. Doe",
-      summary:
-        "Relaxed Non-Compete Temporal Overlap following BGH I ZR 204/24 ruling.",
-      isActive: false,
-    },
+    version: "v1.2",
+    date: "Apr 24, 2026",
+    author: "Approved by J. Doe",
+    summary:
+      "Relaxed Non-Compete Temporal Overlap following BGH I ZR 204/24 ruling.",
+    isActive: false,
   },
   {
-    id: "n4",
-    type: "historyNode",
-    position: { x: 1320, y: 240 },
-    data: {
-      version: "v1.3",
-      date: "May 2, 2026",
-      author: "Approved by S. Weber",
-      summary:
-        "Tightened IP Indemnification Cap to 200% of annual fees for software license agreements.",
-      isActive: false,
-    },
+    version: "v1.3",
+    date: "May 2, 2026",
+    author: "Approved by S. Weber",
+    summary:
+      "Tightened IP Indemnification Cap to 200% of annual fees for software license agreements.",
+    isActive: false,
   },
   {
-    id: "n5",
-    type: "historyNode",
-    position: { x: 1740, y: 240 },
-    data: {
-      version: "v1.4",
-      date: "May 8, 2026",
-      author: "Approved by J. Doe",
-      summary:
-        "Added AI/ML Training Data Clause — customer data may not be used for model training without explicit opt-in.",
-      isActive: true,
-    },
+    version: "v1.4",
+    date: "May 8, 2026",
+    author: "Approved by J. Doe",
+    summary:
+      "Added AI/ML Training Data Clause — customer data may not be used for model training without explicit opt-in.",
+    isActive: true,
   },
 ];
 
-const INITIAL_EDGES: Edge[] = [
-  {
-    id: "e1-2",
-    source: "n1",
-    target: "n2",
-    type: "smoothstep",
-    animated: true,
-    style: { stroke: "#cbd5e1", strokeWidth: 2 },
-  },
-  {
-    id: "e2-3",
-    source: "n2",
-    target: "n3",
-    type: "smoothstep",
-    animated: true,
-    style: { stroke: "#cbd5e1", strokeWidth: 2 },
-  },
-  {
-    id: "e3-4",
-    source: "n3",
-    target: "n4",
-    type: "smoothstep",
-    animated: true,
-    style: { stroke: "#cbd5e1", strokeWidth: 2 },
-  },
-  {
-    id: "e4-5",
-    source: "n4",
-    target: "n5",
-    type: "smoothstep",
-    animated: true,
-    style: { stroke: "#009999", strokeWidth: 2 },
-  },
-];
-
-function PlaybookFlow() {
-  const [nodes, , onNodesChange] = useNodesState(INITIAL_NODES);
-  const [edges, , onEdgesChange] = useEdgesState(INITIAL_EDGES);
-
-  const onInit = useCallback((instance: ReactFlowInstance) => {
-    instance.fitView({ padding: 0.15 });
-  }, []);
-
+export default function PlaybookHistory() {
   return (
-    <div className="flex flex-col h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between flex-shrink-0">
+    <div className="flex h-screen flex-col bg-gray-50">
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">
             Version History
@@ -143,44 +57,33 @@ function PlaybookFlow() {
             Track playbook evolution and revert to previous versions
           </p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-siemens-pale text-siemens-dark text-sm font-medium border border-siemens/20">
+        <div className="flex items-center gap-2 rounded-full border border-siemens/20 bg-siemens-pale px-3 py-1.5 text-sm font-medium text-siemens-dark">
           <i className="ri-git-branch-line"></i>
-          {INITIAL_NODES.length} Versions
+          {HISTORY_ITEMS.length} Versions
         </div>
       </header>
 
-      {/* React Flow Canvas */}
-      <div className="flex-1">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          nodeTypes={nodeTypes}
-          onInit={onInit}
-          defaultViewport={{ x: 0, y: 0, zoom: 0.85 }}
-          attributionPosition="bottom-right"
-          minZoom={0.4}
-          maxZoom={1.2}
-          proOptions={{ hideAttribution: true }}
-          panOnScroll
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1}
-            color="#e2e8f0"
-          />
-        </ReactFlow>
-      </div>
+      <main className="flex-1 overflow-auto p-6">
+        <div className="min-w-[980px]">
+          <div className="relative flex items-start gap-8 pt-8">
+            <div className="absolute left-10 right-10 top-[5.25rem] h-0.5 bg-slate-200" />
+            {HISTORY_ITEMS.map((item, index) => (
+              <div key={item.version} className="relative flex w-80 shrink-0 flex-col items-center">
+                <div
+                  className={`z-10 mb-6 flex h-10 w-10 items-center justify-center rounded-full border-4 bg-white ${
+                    item.isActive
+                      ? "border-siemens text-siemens"
+                      : "border-slate-300 text-slate-400"
+                  }`}
+                >
+                  <i className={item.isActive ? "ri-checkbox-circle-fill" : "ri-circle-line"} />
+                </div>
+                <HistoryNode data={item} canRevert={index < HISTORY_ITEMS.length - 1} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </main>
     </div>
-  );
-}
-
-export default function PlaybookHistory() {
-  return (
-    <ReactFlowProvider>
-      <PlaybookFlow />
-    </ReactFlowProvider>
   );
 }

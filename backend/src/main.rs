@@ -6,13 +6,13 @@ use axum::{
 use routes::{
     ApiDoc, apply_tabular_review_insights, approve_email_queue, approve_evolve,
     approve_playbook_clause, confirm_playbook_upload_draft, create_escalation, decline_escalation,
-    decline_playbook_clause, explain_version_compare, get_clause_history, get_email_queue,
-    get_escalations, get_evolve, get_playbook, get_playbook_clause, get_playbook_history,
-    get_playbook_review, get_playbook_version_detail, get_playbook_versions, get_playbooks,
-    get_tabular_review, get_tabular_reviews, ingest_email, patch_playbook, patch_playbook_clause,
-    post_playbook, post_question, post_tabular_review, post_tabular_review_text,
-    reject_email_queue, reject_evolve, resolve_escalation, restore_clause_version,
-    run_email_processing_loop, run_evolve_analysis,
+    decline_playbook_clause, explain_version_compare, get_chat_queries, get_clause_history,
+    get_email_queue, get_escalations, get_evolve, get_playbook, get_playbook_clause,
+    get_playbook_history, get_playbook_review, get_playbook_version_detail, get_playbook_versions,
+    get_playbooks, get_tabular_review, get_tabular_reviews, ingest_email, patch_playbook,
+    patch_playbook_clause, post_playbook, post_question, post_tabular_review,
+    post_tabular_review_text, reject_email_queue, reject_evolve, resolve_escalation,
+    restore_clause_version, run_email_processing_loop, run_evolve_analysis,
 };
 use std::net::SocketAddr;
 use tracing::info;
@@ -45,7 +45,10 @@ async fn main() {
             get(get_playbook).post(post_playbook).patch(patch_playbook),
         )
         .route("/playbooks", get(get_playbooks))
-        .route("/playbooks/{playbook_id}/versions", get(get_playbook_versions))
+        .route(
+            "/playbooks/{playbook_id}/versions",
+            get(get_playbook_versions),
+        )
         .route(
             "/playbooks/{playbook_id}/versions/{version_id}",
             get(get_playbook_version_detail),
@@ -78,6 +81,7 @@ async fn main() {
             post(confirm_playbook_upload_draft),
         )
         .route("/question", get(routes::get_question).post(post_question))
+        .route("/chat-queries", get(get_chat_queries))
         .route("/evolve", get(get_evolve))
         .route("/evolve/{id}/approve", post(approve_evolve))
         .route("/evolve/{id}/reject", post(reject_evolve))

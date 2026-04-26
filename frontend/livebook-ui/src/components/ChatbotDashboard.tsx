@@ -25,6 +25,7 @@ interface Message {
   position_used?: string;
   escalation_required?: boolean;
   next_action?: string;
+  query_id?: string;
 }
 
 interface QuestionAnswer {
@@ -33,6 +34,7 @@ interface QuestionAnswer {
   position_used: string;
   escalation_required: boolean;
   next_action: string;
+  query_id?: string;
 }
 
 interface EscalationFormState {
@@ -58,6 +60,13 @@ export default function ChatbotDashboard() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef(`chat-${Date.now()}`);
+
+  const currentActor = {
+    user_id: userRole === "lawyer" ? "local-lawyer" : "local-business-user",
+    display_name: userRole === "lawyer" ? "Legal Counsel" : "Business User",
+    email: userRole === "lawyer" ? "legal.counsel@siemens.com" : "business.user@siemens.com",
+    role: userRole === "lawyer" ? "lawyer" : "business_user",
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -118,6 +127,8 @@ export default function ChatbotDashboard() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           q: userMessage.content,
+          session_id: sessionIdRef.current,
+          created_by: currentActor,
           history: priorMessages.map((message) => ({
             role: message.role,
             content: message.content,
@@ -140,6 +151,7 @@ export default function ChatbotDashboard() {
         position_used: answer.position_used,
         escalation_required: answer.escalation_required,
         next_action: answer.next_action,
+        query_id: answer.query_id,
       };
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err) {
@@ -216,12 +228,8 @@ export default function ChatbotDashboard() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          created_by: {
-            user_id: "local-business-user",
-            display_name: "Business User",
-            email: "business.user@siemens.com",
-            role: "business_user",
-          },
+          query_id: message.query_id,
+          created_by: currentActor,
           created_from: {
             source: "chat",
             session_id: sessionIdRef.current,

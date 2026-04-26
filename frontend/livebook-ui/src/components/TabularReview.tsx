@@ -371,74 +371,77 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
 
   return (
     <div className="flex h-screen flex-col bg-background">
-      <header className="legal-hairline shrink-0 border-b bg-card/92 px-6 py-3 backdrop-blur">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-siemens-dark">
-              Batch contracts
-            </p>
-            <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">Tabular Review</h2>
-            <p className="text-sm text-muted-foreground">
-              Compare negotiated contracts against the current playbook.
-            </p>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-              <Metric label="Contracts" value={activeSession?.metrics.contract_count ?? 0} />
-              <Metric label="Rows" value={activeSession?.metrics.matched_clause_count ?? 0} />
-              <Metric
-                label="Avg Dev"
-                value={activeSession?.metrics.average_deviation.toFixed(2) ?? "0.00"}
+      <header className="legal-hairline shrink-0 border-b bg-card/92 px-5 py-3 backdrop-blur lg:px-6">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-siemens-dark">
+                Batch contracts
+              </p>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">Tabular Review</h2>
+              <p className="text-sm text-muted-foreground">
+                Compare negotiated contracts against the current playbook.
+              </p>
+            </div>
+
+            <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+              <select
+                value={activeSession?.session_id ?? ""}
+                onChange={(event) => {
+                  const session =
+                    sessions.find((item) => item.session_id === event.target.value) ?? null;
+                  setActiveSession(session);
+                  setSelectedRowId(session?.rows[0]?.row_id ?? null);
+                  setDetailOpen(false);
+                }}
+                className="h-10 w-full min-w-0 rounded-lg border bg-background px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-3 focus:ring-ring/30 sm:w-[min(360px,calc(100vw-5rem))]"
+              >
+                <option value="">No review session</option>
+                {sessions.map((session) => (
+                  <option key={session.session_id} value={session.session_id}>
+                    {new Date(session.created_at).toLocaleString()} - {session.metrics.contract_count}{" "}
+                    contracts
+                  </option>
+                ))}
+              </select>
+              <input
+                ref={inputRef}
+                type="file"
+                accept={ACCEPTED_TYPES}
+                multiple
+                onChange={(event) => {
+                  const files = event.target.files ? getValidFiles(event.target.files) : null;
+                  event.currentTarget.value = "";
+                  if (files) void uploadFiles(files);
+                }}
+                className="hidden"
               />
-              <Metric label="Fallbacks" value={activeSession?.metrics.fallback_rows ?? 0} />
-              <Metric label="Red Lines" value={activeSession?.metrics.red_line_breaches ?? 0} />
+              <Button
+                type="button"
+                size="icon-lg"
+                onClick={() => inputRef.current?.click()}
+                disabled={uploadState === "uploading"}
+                title="Upload files"
+                aria-label="Upload files"
+              >
+                {uploadState === "uploading" ? (
+                  <i className="ri-loader-4-line animate-spin text-base" />
+                ) : (
+                  <i className="ri-add-line text-base" />
+                )}
+              </Button>
             </div>
           </div>
 
-          <div className="flex min-w-0 items-center gap-3">
-            <select
-              value={activeSession?.session_id ?? ""}
-              onChange={(event) => {
-                const session =
-                  sessions.find((item) => item.session_id === event.target.value) ?? null;
-                setActiveSession(session);
-                setSelectedRowId(session?.rows[0]?.row_id ?? null);
-                setDetailOpen(false);
-              }}
-              className="h-10 w-[min(360px,calc(100vw-5rem))] min-w-0 rounded-lg border bg-background px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-3 focus:ring-ring/30"
-            >
-              <option value="">No review session</option>
-              {sessions.map((session) => (
-                <option key={session.session_id} value={session.session_id}>
-                  {new Date(session.created_at).toLocaleString()} - {session.metrics.contract_count}{" "}
-                  contracts
-                </option>
-              ))}
-            </select>
-            <input
-              ref={inputRef}
-              type="file"
-              accept={ACCEPTED_TYPES}
-              multiple
-              onChange={(event) => {
-                const files = event.target.files ? getValidFiles(event.target.files) : null;
-                event.currentTarget.value = "";
-                if (files) void uploadFiles(files);
-              }}
-              className="hidden"
+          <div className="flex flex-wrap gap-2">
+            <Metric label="Contracts" value={activeSession?.metrics.contract_count ?? 0} />
+            <Metric label="Rows" value={activeSession?.metrics.matched_clause_count ?? 0} />
+            <Metric
+              label="Avg Dev"
+              value={activeSession?.metrics.average_deviation.toFixed(2) ?? "0.00"}
             />
-            <Button
-              type="button"
-              size="icon-lg"
-              onClick={() => inputRef.current?.click()}
-              disabled={uploadState === "uploading"}
-              title="Upload files"
-              aria-label="Upload files"
-            >
-              {uploadState === "uploading" ? (
-                <i className="ri-loader-4-line animate-spin text-base" />
-              ) : (
-                <i className="ri-add-line text-base" />
-              )}
-            </Button>
+            <Metric label="Fallbacks" value={activeSession?.metrics.fallback_rows ?? 0} />
+            <Metric label="Red Lines" value={activeSession?.metrics.red_line_breaches ?? 0} />
           </div>
         </div>
 
@@ -639,10 +642,10 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
 
 function Metric({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded-lg border bg-background px-3 py-3">
-      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-xl font-semibold text-foreground">{value}</dd>
-    </div>
+    <dl className="flex min-h-12 min-w-[112px] items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2">
+      <dt className="truncate text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="text-lg font-semibold text-foreground">{value}</dd>
+    </dl>
   );
 }
 

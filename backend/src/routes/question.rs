@@ -6,6 +6,7 @@ use tokio::fs;
 use tracing::{info, instrument, warn};
 use utoipa::ToSchema;
 
+use crate::routes::chat_queries::{ChatQueryActor, CreateChatQuery, record_chat_query};
 use crate::routes::playbook::{compare_versions, extract_version_ids_from_text};
 
 #[derive(Deserialize)]
@@ -23,6 +24,8 @@ pub struct ChatTurn {
 pub struct QuestionRequest {
     pub q: String,
     pub history: Option<Vec<ChatTurn>>,
+    pub session_id: Option<String>,
+    pub created_by: Option<ChatQueryActor>,
 }
 
 #[derive(Deserialize, Serialize, ToSchema)]
@@ -32,6 +35,7 @@ pub struct QuestionAnswer {
     pub position_used: String,
     pub escalation_required: bool,
     pub next_action: String,
+    pub query_id: Option<String>,
 }
 
 #[utoipa::path(
@@ -52,7 +56,13 @@ pub async fn get_question(
     Query(params): Query<QuestionParams>,
 ) -> Result<(StatusCode, Json<QuestionAnswer>), (StatusCode, String)> {
     let q = params.q.unwrap_or_default();
-    answer_question(QuestionRequest { q, history: None }).await
+    answer_question(QuestionRequest {
+        q,
+        history: None,
+        session_id: None,
+        created_by: None,
+    })
+    .await
 }
 
 #[utoipa::path(
@@ -85,14 +95,16 @@ async fn answer_question(
         ));
     }
 
-    if let Some(answer) = answer_version_compare_question(&body.q).await? {
+    if let Some(mut answer) = answer_version_compare_question(&body.q).await? {
+        persist_chat_query(&body, &mut answer).await?;
         return Ok((StatusCode::OK, Json(answer)));
     }
 
     let playbook = load_approved_playbook_context().await?;
-    let history_turns = body.history.unwrap_or_default();
+    let history_turns = body.history.clone().unwrap_or_default();
 
-    if let Some(answer) = clarification_answer(&body.q, &history_turns, &playbook) {
+    if let Some(mut answer) = clarification_answer(&body.q, &history_turns, &playbook) {
+        persist_chat_query(&body, &mut answer).await?;
         return Ok((StatusCode::OK, Json(answer)));
     }
 
@@ -194,9 +206,29 @@ async fn answer_question(
 
     let playbook_value: Value = serde_json::from_str(&playbook).unwrap_or(Value::Null);
     enforce_escalation_override(&mut structured, &playbook_value, &body.q);
+    persist_chat_query(&body, &mut structured).await?;
 
     info!("question answered");
     Ok((StatusCode::OK, Json(structured)))
+}
+
+async fn persist_chat_query(
+    body: &QuestionRequest,
+    answer: &mut QuestionAnswer,
+) -> Result<(), (StatusCode, String)> {
+    let item = record_chat_query(CreateChatQuery {
+        session_id: body.session_id.clone(),
+        created_by: body.created_by.clone(),
+        question: body.q.clone(),
+        answer: answer.answer.clone(),
+        clause_ref: answer.clause_ref.clone(),
+        position_used: answer.position_used.clone(),
+        escalation_required: answer.escalation_required,
+        next_action: answer.next_action.clone(),
+    })
+    .await?;
+    answer.query_id = Some(item.id);
+    Ok(())
 }
 
 async fn answer_version_compare_question(
@@ -215,6 +247,7 @@ async fn answer_version_compare_question(
         escalation_required: false,
         next_action: "Open Version History for the detailed diff before relying on the change."
             .to_string(),
+        query_id: None,
     }))
 }
 
@@ -342,6 +375,7 @@ fn clarification_answer(
         position_used: "clarification".to_string(),
         escalation_required: false,
         next_action,
+        query_id: None,
     })
 }
 
@@ -616,6 +650,7 @@ mod tests {
             position_used: "fallback_1".to_string(),
             escalation_required: false,
             next_action: "Ask Legal.".to_string(),
+            query_id: None,
         };
 
         enforce_escalation_override(&mut answer, &playbook, "Can we accept this?");
@@ -742,6 +777,7 @@ mod tests {
             position_used: "preferred".to_string(),
             escalation_required: false,
             next_action: "Ask Legal to approve the clause first.".to_string(),
+            query_id: None,
         };
 
         enforce_escalation_override(

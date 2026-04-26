@@ -5,12 +5,14 @@
   --ink: #172033;
   --muted: #64748b;
   --line: #dbe3ea;
+  --line-strong: #cbd7e2;
   --paper: #ffffff;
   --wash: #f6f8fb;
   --amber: #b7791f;
   --red: #c24132;
   --green: #147d64;
   --orange: #c05621;
+  --shadow-soft: 0 8px 24px rgba(23, 32, 51, 0.06);
   font-family:
     "Google Sans Flex",
     "Google Sans",
@@ -50,17 +52,17 @@ button {
 
 .app-header {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 12px;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
   align-items: center;
-  padding: 16px;
+  padding: 18px 16px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
 
 .brand-mark {
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   border-radius: 8px;
   display: grid;
   place-items: center;
@@ -85,12 +87,12 @@ p {
 }
 
 h1 {
-  font-size: 18px;
+  font-size: 20px;
   line-height: 1.2;
 }
 
 h2 {
-  font-size: 17px;
+  font-size: 20px;
   line-height: 1.25;
 }
 
@@ -111,15 +113,16 @@ h3 {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  padding: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 14px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
 
 .tabs button {
-  min-height: 38px;
+  min-width: 0;
+  min-height: 42px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -130,21 +133,26 @@ h3 {
   gap: 6px;
   font-size: 13px;
   font-weight: 700;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .tabs button.active {
   background: var(--siemens-pale);
   color: var(--siemens-dark);
   border-color: #c7ecec;
+  box-shadow: inset 0 0 0 1px rgba(0, 153, 153, 0.05);
 }
 
 main {
-  padding: 14px;
+  padding: 16px 14px 18px;
 }
 
 .panel {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 
 .panel-heading {
@@ -160,14 +168,25 @@ main {
 }
 
 .icon-button {
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--line);
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   color: var(--siemens-dark);
   background: var(--paper);
   display: grid;
   place-items: center;
+  box-shadow: var(--shadow-soft);
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.icon-button:hover {
+  border-color: #9bdada;
+  color: var(--siemens);
+  transform: translateY(-1px);
 }
 
 .selection-box,
@@ -186,7 +205,7 @@ main {
 .selection-box,
 .proposal-box,
 .review-source {
-  padding: 12px;
+  padding: 13px 14px;
 }
 
 .selection-box span,
@@ -243,6 +262,7 @@ textarea,
   background: var(--paper);
   color: var(--ink);
   outline: none;
+  box-shadow: 0 1px 0 rgba(23, 32, 51, 0.02);
 }
 
 textarea {
@@ -271,7 +291,7 @@ button:focus-visible {
 }
 
 .primary-button {
-  min-height: 42px;
+  min-height: 48px;
   border: 0;
   border-radius: 8px;
   background: var(--siemens);
@@ -281,10 +301,14 @@ button:focus-visible {
   justify-content: center;
   gap: 8px;
   font-weight: 800;
+  transition:
+    background 0.16s ease,
+    transform 0.16s ease,
+    opacity 0.16s ease;
 }
 
 .secondary-button {
-  min-height: 40px;
+  min-height: 48px;
   border: 1px solid #111827;
   border-radius: 8px;
   background: #111827;
@@ -321,11 +345,13 @@ button:focus-visible {
 
 .primary-button:hover {
   background: var(--siemens-dark);
+  transform: translateY(-1px);
 }
 
 .primary-button:disabled {
   opacity: 0.62;
   cursor: wait;
+  transform: none;
 }
 
 .answer-card,
@@ -552,7 +578,12 @@ button:focus-visible {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
-  padding: 10px;
+  padding: 12px;
+  box-shadow: 0 1px 0 rgba(23, 32, 51, 0.03);
+}
+
+.metric:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .metric.danger {
@@ -563,13 +594,13 @@ button:focus-visible {
 .metric dt {
   color: var(--muted);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .metric dd {
   margin: 3px 0 0;
   color: var(--ink);
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 800;
 }
 

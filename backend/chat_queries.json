@@ -1,0 +1,23 @@
+[
+  {
+    "id": "Q-20260426T0743103683460000chat1777189380601",
+    "session_id": "chat-1777189380601",
+    "created_at": "2026-04-26T07:43:10.368346+00:00",
+    "created_by": {
+      "user_id": "local-business-user",
+      "display_name": "Business User",
+      "email": "business.user@siemens.com",
+      "role": "business_user"
+    },
+    "question": "what about liabilitys",
+    "answer": "For liabilities in this NDA, the preferred position is to avoid indemnification and keep confidential information provided \"AS IS,\" with no warranty and no liability for use of or reliance on the information. Do not accept full accuracy warranties, one-sided indemnification, punitive or consequential damages, or indemnities extending to unrelated third-party claims; escalate if the counterparty insists on accuracy warranties backed by indemnification or liability beyond standard statutory liability. Push back on broad liability language and propose the preferred no-indemnity/no-warranty position.",
+    "clause_ref": "too-tired-20260425T230235312:6 Liability for Correctness; too-tired-20260425T230235312:8 Other Liabilities / Indemnification",
+    "position_used": "preferred",
+    "escalation_required": false,
+    "next_action": "Review the draft liability language and revise it to remove indemnities, accuracy warranties, and liability for reliance on confidential information.",
+    "status": "resolved",
+    "escalation_id": null,
+    "reviewed_at": null,
+    "reviewed_by": null
+  }
+]

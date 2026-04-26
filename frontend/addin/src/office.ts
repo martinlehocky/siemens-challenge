@@ -45,6 +45,35 @@ export async function insertTextAfterSelection(text: string) {
   });
 }
 
+export async function selectTextInDocument(candidates: string[]) {
+  ensureWordHost();
+
+  const searchTerms = buildSearchTerms(candidates);
+  if (!searchTerms.length) {
+    throw new Error("No clause evidence available to locate in the Word document.");
+  }
+
+  await Word.run(async (context) => {
+    for (const term of searchTerms) {
+      const results = context.document.body.search(term, {
+        ignorePunct: true,
+        ignoreSpace: true,
+        matchCase: false,
+      });
+      results.load("text");
+      await context.sync();
+
+      if (results.items.length > 0) {
+        results.items[0].select(Word.SelectionMode.select);
+        await context.sync();
+        return;
+      }
+    }
+
+    throw new Error("Could not find matching clause text in the Word document.");
+  });
+}
+
 function ensureWordHost() {
   if (!isWordHost()) {
     throw new Error("Open Livebook from Microsoft Word to read or write document content.");
@@ -137,4 +166,45 @@ function normalizeReviewText(value: string) {
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .filter(Boolean)
     .join("\n\n");
+}
+
+function buildSearchTerms(candidates: string[]) {
+  const terms = candidates.flatMap((candidate) => searchTermVariants(candidate));
+  return [...new Set(terms)];
+}
+
+function searchTermVariants(value: string) {
+  const text = normalizeOfficeSearchText(value);
+  if (text.length < 3) return [];
+
+  const quoted = Array.from(text.matchAll(/["“”']([^"“”']{8,})["“”']/g), (match) => match[1]);
+  const sentences = text
+    .split(/[.!?;:]\s+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length >= 8);
+  const titleParts = text
+    .split(/[\/|–—-]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 3);
+
+  return [text, ...quoted, ...sentences, ...titleParts]
+    .map((term) => trimSearchTerm(term))
+    .filter((term) => term.length >= 3);
+}
+
+function normalizeOfficeSearchText(value: string) {
+  return value
+    .replace(/\s+/g, " ")
+    .replace(/^contract evidence:\s*/i, "")
+    .trim();
+}
+
+function trimSearchTerm(value: string) {
+  const maxLength = 180;
+  const text = normalizeOfficeSearchText(value);
+  if (text.length <= maxLength) return text;
+
+  const shortened = text.slice(0, maxLength);
+  const lastSpace = shortened.lastIndexOf(" ");
+  return (lastSpace > 40 ? shortened.slice(0, lastSpace) : shortened).trim();
 }

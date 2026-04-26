@@ -11,6 +11,7 @@ import {
   insertTextAfterSelection,
   readDocumentText,
   readSelectedText,
+  selectTextInDocument,
 } from "./office";
 import type {
   ChatTurn,
@@ -56,7 +57,7 @@ const root = document.getElementById("root");
 const state: State = {
   ready: false,
   wordAvailable: false,
-  activeTab: "review",
+  activeTab: "evolve",
   selectedText: "",
   contractText: "",
   contractSource: "document",
@@ -317,7 +318,7 @@ function evolvePanel() {
           ? `
             ${metricsHtml(session)}
             ${state.reviewSessions.length > 0 ? sessionSelectHtml() : ""}
-            <button class="secondary-button" type="button" data-action="apply-insights" ${applyDisabled ? "disabled" : ""}>
+            <button class="primary-button" type="button" data-action="apply-insights" ${applyDisabled ? "disabled" : ""}>
               ${state.applyStatus === "loading" ? icon("loader", "spin") : icon("branch")}
               ${state.applyStatus === "loading" ? "Generating suggestions" : applyLabel}
             </button>
@@ -356,7 +357,7 @@ function option(value: string, label: string, currentValue: string) {
 function reviewRowCard(row: TabularReviewRow) {
   const selected = currentRow()?.row_id === row.row_id;
   return `
-    <button type="button" class="review-row ${selected ? "active" : ""}" data-row="${escapeAttr(row.row_id)}">
+    <button type="button" class="review-row ${selected ? "active" : ""}" data-row="${escapeAttr(row.row_id)}" title="Select row and jump to matching text in Word">
       <span class="outcome-pill ${toneForOutcome(row.outcome)}">${escapeHtml(formatLabel(row.outcome))}</span>
       <span class="review-row-title">${escapeHtml(row.clause_name)}</span>
       <span class="review-row-meta">${escapeHtml(row.file_name)} · ${escapeHtml(formatLabel(row.confidence))} · ${row.applied ? "Applied" : "Not applied"}</span>
@@ -463,10 +464,7 @@ function bindEvents() {
 
   document.querySelectorAll<HTMLButtonElement>("[data-row]").forEach((button) => {
     button.addEventListener("click", () => {
-      state.selectedRowId = button.dataset.row ?? null;
-      state.selectedReviewClause = null;
-      render();
-      void loadClauseForRow(currentRow());
+      void handleReviewRowClick(button.dataset.row ?? null);
     });
   });
 
@@ -482,6 +480,27 @@ function bindEvents() {
       if (action === "insert-clause") void handleInsert(state.answer?.suggestedClause);
     });
   });
+}
+
+async function handleReviewRowClick(rowId: string | null) {
+  if (!rowId) return;
+
+  state.selectedRowId = rowId;
+  state.selectedReviewClause = null;
+  state.error = "";
+  state.notice = "";
+  const row = currentRow();
+  render();
+  void loadClauseForRow(row);
+
+  if (!row || !state.wordAvailable) return;
+
+  try {
+    await selectTextInDocument([row.evidence, row.clause_name, row.clause_type]);
+  } catch (error) {
+    state.error = messageFromError(error);
+    render();
+  }
 }
 
 async function handleReadSelection() {

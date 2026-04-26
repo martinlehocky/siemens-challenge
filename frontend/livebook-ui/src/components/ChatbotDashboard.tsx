@@ -291,16 +291,16 @@ export default function ChatbotDashboard() {
             className={cn("flex gap-4", message.role === "user" ? "justify-end" : "justify-start")}
           >
             {message.role === "assistant" && (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
                 <i className="ri-sparkling-line text-base" />
               </div>
             )}
             <div
               className={cn(
-                "max-w-3xl rounded-lg px-5 py-4 text-sm leading-relaxed shadow-sm",
+                "max-w-3xl rounded-2xl px-5 py-4 text-sm leading-relaxed shadow-sm",
                 message.role === "user"
-                  ? "bg-primary text-primary-foreground"
-                  : "border bg-card text-card-foreground"
+                  ? "rounded-br-md bg-primary text-primary-foreground"
+                  : "rounded-bl-md border bg-card text-card-foreground"
               )}
             >
               {message.role === "assistant" && message.escalation_required && (
@@ -458,7 +458,7 @@ export default function ChatbotDashboard() {
               </div>
             </div>
             {message.role === "user" && (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
                 <i className="ri-user-line text-base" />
               </div>
             )}

@@ -1,0 +1,37 @@
+[
+  {
+    "id": "ESC-20260426T07354416604700001777188938594",
+    "type": "chat_escalation",
+    "status": "pending_review",
+    "created_at": "2026-04-26T07:35:44.166047+00:00",
+    "created_by": {
+      "user_id": "local-business-user",
+      "display_name": "Business User",
+      "email": "business.user@siemens.com",
+      "role": "business_user"
+    },
+    "created_from": {
+      "source": "chat",
+      "session_id": "chat-1777188926854",
+      "message_id": "1777188938594"
+    },
+    "lawyer": {
+      "user_id": "legal.counsel@siemens.com",
+      "display_name": "Legal Counsel",
+      "email": "legal.counsel@siemens.com"
+    },
+    "question": "i have ai in my contac",
+    "answer": "no approved playbook clauses are available for question answering",
+    "clause_ref": "Unknown clause",
+    "position_used": "preferred",
+    "escalation_reason": "Aaaaa",
+    "next_action": "Ask Legal Counsel before relying on this answer.",
+    "notification": {
+      "status": "mocked",
+      "sent_at": "2026-04-26T07:35:44.166026+00:00",
+      "message": "Mock notification queued for legal.counsel@siemens.com for Unknown clause from Business User. Review link: /review"
+    },
+    "reviewed_at": null,
+    "reviewed_by": null
+  }
+]

@@ -10,6 +10,10 @@ use tokio::fs;
 use tracing::{instrument, warn};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::routes::chat_queries::{
+    ChatQueryActor, link_chat_query_to_escalation, update_chat_query_review,
+};
+
 const ESCALATION_QUEUE_PATH: &str = "escalation_queue.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -43,6 +47,7 @@ pub struct NotificationMetadata {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct CreateEscalationRequest {
+    pub query_id: Option<String>,
     pub created_by: EscalationActor,
     pub created_from: EscalationSource,
     pub lawyer: EscalationLawyer,
@@ -69,6 +74,7 @@ pub struct EscalationItem {
     pub id: String,
     pub r#type: String,
     pub status: String,
+    pub query_id: Option<String>,
     pub created_at: String,
     pub created_by: EscalationActor,
     pub created_from: EscalationSource,
@@ -134,10 +140,12 @@ pub async fn queue_escalation(
         );
     }
 
+    let query_id = body.query_id.clone();
     let item = build_escalation_item(body, notification.clone(), Utc::now().to_rfc3339());
     let mut queue = read_escalation_queue().await?;
     queue.push(item.clone());
     write_escalation_queue(&queue).await?;
+    link_chat_query_to_escalation(query_id.as_deref(), &item.id).await?;
 
     Ok((item, notification))
 }
@@ -192,9 +200,19 @@ pub async fn resolve_escalation(
         "escalation item not found".to_string(),
     ))?;
 
-    apply_resolution(&mut queue[idx], body.reviewed_by, Utc::now().to_rfc3339());
+    let reviewed_by = body.reviewed_by;
+    let reviewed_at = Utc::now().to_rfc3339();
+    apply_resolution(&mut queue[idx], reviewed_by.clone(), reviewed_at.clone());
     let item = queue[idx].clone();
     write_escalation_queue(&queue).await?;
+    update_chat_query_review(
+        item.query_id.as_deref(),
+        &item.id,
+        "approved",
+        actor_to_chat_query_actor(reviewed_by),
+        reviewed_at,
+    )
+    .await?;
 
     Ok(Json(item))
 }
@@ -224,14 +242,24 @@ pub async fn decline_escalation(
         "escalation item not found".to_string(),
     ))?;
 
+    let reviewed_by = body.reviewed_by;
+    let reviewed_at = Utc::now().to_rfc3339();
     apply_review_status(
         &mut queue[idx],
         "declined",
-        body.reviewed_by,
-        Utc::now().to_rfc3339(),
+        reviewed_by.clone(),
+        reviewed_at.clone(),
     );
     let item = queue[idx].clone();
     write_escalation_queue(&queue).await?;
+    update_chat_query_review(
+        item.query_id.as_deref(),
+        &item.id,
+        "rejected",
+        actor_to_chat_query_actor(reviewed_by),
+        reviewed_at,
+    )
+    .await?;
 
     Ok(Json(item))
 }
@@ -284,6 +312,7 @@ fn build_escalation_item(
         id: escalation_id(&created_at, &body.created_from.message_id),
         r#type: "chat_escalation".to_string(),
         status: "pending_review".to_string(),
+        query_id: body.query_id,
         created_at,
         created_by: body.created_by,
         created_from: body.created_from,
@@ -297,6 +326,15 @@ fn build_escalation_item(
         notification,
         reviewed_at: None,
         reviewed_by: None,
+    }
+}
+
+fn actor_to_chat_query_actor(actor: EscalationActor) -> ChatQueryActor {
+    ChatQueryActor {
+        user_id: actor.user_id,
+        display_name: actor.display_name,
+        email: actor.email,
+        role: actor.role,
     }
 }
 
@@ -390,6 +428,7 @@ mod tests {
 
     fn request() -> CreateEscalationRequest {
         CreateEscalationRequest {
+            query_id: Some("Q-1".to_string()),
             created_by: EscalationActor {
                 user_id: "local-user".to_string(),
                 display_name: "Business User".to_string(),
@@ -427,6 +466,7 @@ mod tests {
 
         assert_eq!(item.status, "pending_review");
         assert_eq!(item.r#type, "chat_escalation");
+        assert_eq!(item.query_id, Some("Q-1".to_string()));
         assert_eq!(item.created_at, "2026-04-25T12:00:00Z");
         assert_eq!(item.created_by.display_name, "Business User");
         assert_eq!(item.created_from.source, "chat");

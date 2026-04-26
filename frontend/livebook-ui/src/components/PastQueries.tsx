@@ -1,19 +1,65 @@
 "use client";
 
-import { useState } from "react";
-import { useAuth } from "../app/context/AuthContext";
+import { useEffect, useState } from "react";
 import FormattedText from "./FormattedText";
 
+type QueryStatus = "resolved" | "escalated" | "approved" | "rejected";
+
+interface ChatQueryItem {
+  id: string;
+  created_at: string;
+  question: string;
+  answer: string;
+  clause_ref: string;
+  position_used: string;
+  status: QueryStatus;
+  next_action: string;
+}
+
 export default function PastQueries() {
-  const { queries } = useAuth();
+  const [queries, setQueries] = useState<ChatQueryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const [filter, setFilter] = useState<"all" | "resolved" | "escalated" | "approved" | "rejected">("all");
+  const [filter, setFilter] = useState<"all" | QueryStatus>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadQueries() {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/backend/chat-queries", { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(await response.text());
+        }
+        const data = (await response.json()) as ChatQueryItem[];
+        if (!cancelled) {
+          setQueries(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadQueries();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filteredQueries = queries.filter((q) => {
     const matchesSearch =
       q.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      q.aiResponse.toLowerCase().includes(searchTerm.toLowerCase());
+      q.answer.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesFilter = filter === "all" || q.status === filter;
     return matchesSearch && matchesFilter;
   });
@@ -54,6 +100,17 @@ export default function PastQueries() {
     },
   };
 
+  const formatDate = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
   return (
     <div className="flex flex-col h-screen bg-background">
       {/* Header */}
@@ -61,7 +118,7 @@ export default function PastQueries() {
         <div>
           <h2 className="text-lg font-semibold text-foreground">Past Queries</h2>
           <p className="text-sm text-muted-foreground">
-            Browse previous questions and AI responses
+            Browse previous questions and AI responses across users
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -118,10 +175,12 @@ export default function PastQueries() {
                 <i className="ri-search-line text-xl text-muted-foreground/70"></i>
               </div>
               <h3 className="text-base font-semibold text-foreground mb-1">
-                {queries.length === 0 ? "No queries yet" : "No queries found"}
+                {loading ? "Loading queries" : error ? "Could not load queries" : queries.length === 0 ? "No queries yet" : "No queries found"}
               </h3>
               <p className="text-sm text-muted-foreground">
-                {queries.length === 0
+                {error
+                  ? error
+                  : queries.length === 0
                   ? "Ask a question in the Livebook Chat to see it here."
                   : "Try adjusting your search or filter criteria."}
               </p>
@@ -155,7 +214,7 @@ export default function PastQueries() {
                       <span className="text-xs font-mono font-medium text-muted-foreground bg-muted px-2 py-0.5 rounded">
                         {query.id}
                       </span>
-                      <span className="text-xs text-muted-foreground/70">{query.date}</span>
+                      <span className="text-xs text-muted-foreground/70">{formatDate(query.created_at)}</span>
                       <span
                         className={`text-xs font-medium px-2 py-0.5 rounded-full border ${config.badge}`}
                       >
@@ -185,7 +244,18 @@ export default function PastQueries() {
                         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
                           AI Response
                         </p>
-                        <FormattedText text={query.aiResponse} />
+                        <FormattedText text={query.answer} />
+                        <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                          {query.clause_ref && (
+                            <span className="rounded border bg-card px-2 py-1">{query.clause_ref}</span>
+                          )}
+                          {query.position_used && (
+                            <span className="rounded border bg-card px-2 py-1">{query.position_used}</span>
+                          )}
+                          {query.next_action && (
+                            <span className="basis-full rounded border bg-card px-2 py-1">{query.next_action}</span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -1201,6 +1201,7 @@ async fn maybe_escalate_business_tabular_review(
         .join(", ");
 
     let request = CreateEscalationRequest {
+        query_id: None,
         created_by: EscalationActor {
             user_id: "local-business-user".to_string(),
             display_name: uploader.display_name.clone(),

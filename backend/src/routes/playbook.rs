@@ -503,13 +503,19 @@ pub async fn confirm_playbook_upload_draft(
     let target_playbook_id = draft
         .get("target_playbook_id")
         .and_then(Value::as_str)
-        .ok_or((StatusCode::BAD_REQUEST, "draft is missing target_playbook_id".to_string()))?
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "draft is missing target_playbook_id".to_string(),
+        ))?
         .to_string();
     let draft_clauses = draft
         .get("clauses")
         .and_then(Value::as_array)
         .cloned()
-        .ok_or((StatusCode::BAD_REQUEST, "draft is missing clauses".to_string()))?;
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "draft is missing clauses".to_string(),
+        ))?;
     let changed_clause_ids = draft
         .get("changed_clause_ids")
         .and_then(Value::as_array)
@@ -1074,7 +1080,10 @@ fn existing_playbook_metadata(
     let clause = clauses
         .iter()
         .find(|clause| clause.get("playbook_id").and_then(Value::as_str) == Some(playbook_id))
-        .ok_or((StatusCode::NOT_FOUND, "target playbook not found".to_string()))?;
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "target playbook not found".to_string(),
+        ))?;
     let playbook_type = clause
         .get("playbook_type")
         .and_then(Value::as_str)
@@ -1118,7 +1127,10 @@ async fn create_playbook_update_draft(
         .cloned()
         .collect::<Vec<_>>();
     if target_existing.is_empty() {
-        return Err((StatusCode::NOT_FOUND, "target playbook not found".to_string()));
+        return Err((
+            StatusCode::NOT_FOUND,
+            "target playbook not found".to_string(),
+        ));
     }
 
     let incoming = match extracted_playbook {
@@ -1153,7 +1165,9 @@ async fn create_playbook_update_draft(
     for mut incoming_clause in incoming {
         let match_index = clause_original_key(&incoming_clause)
             .and_then(|key| by_original.get(&key).copied())
-            .or_else(|| clause_name_key(&incoming_clause).and_then(|key| by_name.get(&key).copied()));
+            .or_else(|| {
+                clause_name_key(&incoming_clause).and_then(|key| by_name.get(&key).copied())
+            });
 
         if let Some(existing_index) = match_index {
             matched_existing.insert(existing_index);
@@ -1192,7 +1206,10 @@ async fn create_playbook_update_draft(
                 }));
                 changed_clause_ids.push(clause_id.clone());
             }
-            raw_segments.insert(clause_id, Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)));
+            raw_segments.insert(
+                clause_id,
+                Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)),
+            );
             final_clauses.push(incoming_clause);
             continue;
         }
@@ -1207,7 +1224,10 @@ async fn create_playbook_update_draft(
             "name": incoming_clause.get("name").and_then(Value::as_str).unwrap_or("Unnamed clause")
         }));
         changed_clause_ids.push(clause_id.clone());
-        raw_segments.insert(clause_id, Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)));
+        raw_segments.insert(
+            clause_id,
+            Value::String(extract_raw_segment_for_clause(&incoming_clause, raw_text)),
+        );
         final_clauses.push(incoming_clause);
     }
 
@@ -1285,7 +1305,13 @@ fn normalize_match_key(value: &str) -> String {
 }
 
 fn copy_stable_playbook_fields(from: &Value, to: &mut Value) {
-    for key in ["playbook_id", "playbook_name", "playbook_type", "party_name", "law_type"] {
+    for key in [
+        "playbook_id",
+        "playbook_name",
+        "playbook_type",
+        "party_name",
+        "law_type",
+    ] {
         if let Some(value) = from.get(key).cloned() {
             set_value_field(to, key, value);
         }
@@ -1685,8 +1711,13 @@ pub async fn get_playbook_version_detail(
     let versions = playbook_versions_for(&playbook_id).await?;
     let index = versions
         .iter()
-        .position(|entry| entry.get("version_id").and_then(Value::as_str) == Some(version_id.as_str()))
-        .ok_or((StatusCode::NOT_FOUND, "playbook version not found".to_string()))?;
+        .position(|entry| {
+            entry.get("version_id").and_then(Value::as_str) == Some(version_id.as_str())
+        })
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "playbook version not found".to_string(),
+        ))?;
     let mut detail = versions[index].clone();
     let previous = if index + 1 < versions.len() {
         versions.get(index + 1)
@@ -2988,7 +3019,9 @@ async fn read_raw_source_segments() -> Result<Value, (StatusCode, String)> {
     }
 }
 
-async fn merge_raw_source_segments(segments: Map<String, Value>) -> Result<(), (StatusCode, String)> {
+async fn merge_raw_source_segments(
+    segments: Map<String, Value>,
+) -> Result<(), (StatusCode, String)> {
     let mut current = match read_raw_source_segments().await? {
         Value::Object(map) => map,
         _ => Map::new(),

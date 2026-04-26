@@ -75,6 +75,12 @@ interface EscalationItem {
   };
 }
 
+interface EvolveSuggestion {
+  id: string;
+  clause_id: string;
+  proposed_change?: Record<string, unknown>;
+}
+
 type ReviewItem =
   | {
       type: "clause";
@@ -200,22 +206,22 @@ function clauseSourceLabel(clause: ReviewClause) {
   return parts.length > 0 ? parts.join(" · ") : clause.meta?.created_from ?? "playbook_ingest";
 }
 
-function clauseAttentionReason(clause: ReviewClause) {
-  if (clause.low_confidence) return "Low confidence extraction";
-  if (clause.meta?.pending_evolve) return "Evolve suggestion";
-  if ((clause.meta?.review_status ?? "pending") !== "approved") return "Pending clause review";
+function clauseAttentionReason(clause: ReviewClause, hasPendingSuggestion: boolean) {
+  const reviewStatus = clause.meta?.review_status ?? "pending";
+  if (hasPendingSuggestion) return "Evolve suggestion";
+  if (reviewStatus !== "approved") {
+    if (clause.low_confidence) return "Low confidence extraction";
+    return "Pending clause review";
+  }
   return "Open review item";
 }
 
-function clauseNeedsAttention(clause: ReviewClause) {
+function clauseNeedsAttention(clause: ReviewClause, hasPendingSuggestion: boolean) {
   const reviewStatus = clause.meta?.review_status ?? "pending";
   if (reviewStatus === "declined") return false;
 
-  return (
-    clause.low_confidence ||
-    clause.meta?.pending_evolve ||
-    reviewStatus !== "approved"
-  );
+  if (hasPendingSuggestion) return true;
+  return reviewStatus !== "approved";
 }
 
 function uniqueCount(values: string[]) {
@@ -225,6 +231,7 @@ function uniqueCount(values: string[]) {
 export default function ReviewPage() {
   const [clauses, setClauses] = useState<ReviewClause[]>([]);
   const [escalations, setEscalations] = useState<EscalationItem[]>([]);
+  const [evolveSuggestions, setEvolveSuggestions] = useState<EvolveSuggestion[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState<"next" | "prev">("next");
@@ -235,12 +242,14 @@ export default function ReviewPage() {
   const refresh = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [clauseList, escalationList] = await Promise.all([
+      const [clauseList, escalationList, evolveList] = await Promise.all([
         apiJson<ReviewClause[]>("/playbook/review"),
         apiJson<EscalationItem[]>("/escalations"),
+        apiJson<EvolveSuggestion[]>("/evolve"),
       ]);
       setClauses(clauseList);
       setEscalations(escalationList);
+      setEvolveSuggestions(evolveList);
       setDrafts(
         Object.fromEntries(
           clauseList.map((clause) => [
@@ -265,40 +274,51 @@ export default function ReviewPage() {
   }, [refresh]);
 
   const items = useMemo<ReviewItem[]>(() => {
-    const escalationItems: ReviewItem[] = escalations.map((item) => ({
-      type: "escalation",
-      id: item.id,
-      title: tabularReviewTitle(item),
-      status: item.status,
-      createdAt: item.created_at,
-      createdBy: actorName(item.created_by),
-      createdFrom: item.created_from.source || "chat",
-      playbookName: escalationClauseLabels(item.clause_ref).join(", "),
-      counterparty: actorName(item.created_by),
-      sourceLabel: `${item.created_from.source || "chat"} · ${item.created_from.message_id}`,
-      reason: "Chat escalation",
-      escalation: item,
-    }));
+    const pendingSuggestionClauseIds = new Set(
+      evolveSuggestions.map((suggestion) => suggestion.clause_id)
+    );
 
-    const clauseItems: ReviewItem[] = clauses
-      .filter(clauseNeedsAttention)
-      .map((clause) => ({
-        type: "clause",
-        id: clause.clause_id,
-        title: clause.name,
-        status: clause.meta?.review_status ?? "pending",
-        createdAt: clause.meta?.created_at ?? "",
-        createdBy: clause.meta?.created_by ?? clause.meta?.approved_by ?? "Legal Counsel",
-        createdFrom: clause.meta?.created_from ?? "playbook_ingest",
-        playbookName: clause.playbook_name ?? "Default Playbook",
-        counterparty: clause.party_name ?? "Unknown counterparty",
-        sourceLabel: clauseSourceLabel(clause),
-        reason: clauseAttentionReason(clause),
-        clause,
+    const escalationItems: ReviewItem[] = escalations
+      .filter((item) => item.status === "pending_review")
+      .map((item) => ({
+        type: "escalation",
+        id: item.id,
+        title: tabularReviewTitle(item),
+        status: item.status,
+        createdAt: item.created_at,
+        createdBy: actorName(item.created_by),
+        createdFrom: item.created_from.source || "chat",
+        playbookName: escalationClauseLabels(item.clause_ref).join(", "),
+        counterparty: actorName(item.created_by),
+        sourceLabel: `${item.created_from.source || "chat"} · ${item.created_from.message_id}`,
+        reason: "Chat escalation",
+        escalation: item,
       }));
 
+    const clauseItems: ReviewItem[] = clauses
+      .filter((clause) =>
+        clauseNeedsAttention(clause, pendingSuggestionClauseIds.has(clause.clause_id))
+      )
+      .map((clause) => {
+        const hasPendingSuggestion = pendingSuggestionClauseIds.has(clause.clause_id);
+        return {
+          type: "clause",
+          id: clause.clause_id,
+          title: clause.name,
+          status: clause.meta?.review_status ?? "pending",
+          createdAt: clause.meta?.created_at ?? "",
+          createdBy: clause.meta?.created_by ?? clause.meta?.approved_by ?? "Legal Counsel",
+          createdFrom: clause.meta?.created_from ?? "playbook_ingest",
+          playbookName: clause.playbook_name ?? "Default Playbook",
+          counterparty: clause.party_name ?? "Unknown counterparty",
+          sourceLabel: clauseSourceLabel(clause),
+          reason: clauseAttentionReason(clause, hasPendingSuggestion),
+          clause,
+        };
+      });
+
     return [...escalationItems, ...clauseItems];
-  }, [clauses, escalations]);
+  }, [clauses, escalations, evolveSuggestions]);
 
   const dashboardStats = useMemo(
     () => ({
@@ -368,13 +388,22 @@ export default function ReviewPage() {
     });
   }
 
-  async function approve(clauseId: string) {
+  async function approve(clause: ReviewClause) {
     try {
-      await persistDraft(clauseId);
-      await apiJson(`/playbook/${encodeURIComponent(clauseId)}/approve`, {
-        method: "POST",
-        body: JSON.stringify({ approved_by: "lawyer" }),
-      });
+      const suggestion = evolveSuggestions.find((item) => item.clause_id === clause.clause_id);
+      if (suggestion) {
+        const proposedChange = JSON.parse(drafts[clause.clause_id] ?? "{}");
+        await apiJson(`/evolve/${encodeURIComponent(suggestion.id)}/approve`, {
+          method: "POST",
+          body: JSON.stringify({ proposed_change: proposedChange }),
+        });
+      } else {
+        await persistDraft(clause.clause_id);
+        await apiJson(`/playbook/${encodeURIComponent(clause.clause_id)}/approve`, {
+          method: "POST",
+          body: JSON.stringify({ approved_by: "lawyer" }),
+        });
+      }
       await refresh();
       setDetailOpen(false);
     } catch (err) {
@@ -537,7 +566,7 @@ export default function ReviewPage() {
                   clause={activeItem.clause}
                   draft={draftFor(activeItem.clause)}
                   updateDraft={updateDraft}
-                  onApprove={() => approve(activeItem.clause.clause_id)}
+                  onApprove={() => approve(activeItem.clause)}
                   onDecline={() => decline(activeItem.clause.clause_id)}
                 />
               )}

@@ -141,6 +141,16 @@ pub async fn run_evolve_analysis() -> Result<(), (StatusCode, String)> {
                 .map(str::to_owned)
         })
         .collect();
+    let approved: HashSet<String> = suggestions
+        .iter()
+        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("approved"))
+        .filter_map(|entry| {
+            entry
+                .get("pattern_fingerprint")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
     let pending: HashSet<String> = suggestions
         .iter()
         .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
@@ -189,7 +199,10 @@ pub async fn run_evolve_analysis() -> Result<(), (StatusCode, String)> {
             })
             .collect();
         let fingerprint = format!("{clause_id}:{outcome}:{}", contracts.join(","));
-        if rejected.contains(&fingerprint) || pending.contains(&fingerprint) {
+        if rejected.contains(&fingerprint)
+            || approved.contains(&fingerprint)
+            || pending.contains(&fingerprint)
+        {
             continue;
         }
         let confidence = match contracts.len() {
@@ -217,6 +230,33 @@ pub async fn run_evolve_analysis() -> Result<(), (StatusCode, String)> {
         suggestions.push(suggestion);
         set_meta_bool(clause, "pending_evolve", true);
         changed_playbook = true;
+    }
+
+    // Keep clause meta.pending_evolve in sync with actual pending suggestions.
+    let pending_clause_ids: HashSet<String> = suggestions
+        .iter()
+        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
+        .filter_map(|entry| {
+            entry
+                .get("clause_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    for clause in &mut clauses {
+        let Some(clause_id) = clause.get("clause_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let should_be_pending = pending_clause_ids.contains(clause_id);
+        let currently_pending = clause
+            .get("meta")
+            .and_then(|meta| meta.get("pending_evolve"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if currently_pending != should_be_pending {
+            set_meta_bool(clause, "pending_evolve", should_be_pending);
+            changed_playbook = true;
+        }
     }
 
     write_suggestions(&suggestions).await?;

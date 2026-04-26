@@ -1,17 +1,6 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import {
-  AlarmClockIcon,
-  ArrowUpRightIcon,
-  BookOpenCheckIcon,
-  CheckIcon,
-  CopyIcon,
-  PaperclipIcon,
-  SendIcon,
-  SparklesIcon,
-  UserRoundIcon,
-} from "lucide-react";
 import { decodeSharePayload } from "@/lib/shareEncoding";
 import { useAuth } from "../app/context/AuthContext";
 import PlaybookUploadModal from "./PlaybookUploadModal";
@@ -297,7 +286,7 @@ export default function ChatbotDashboard() {
         <div className="mx-auto flex max-w-5xl flex-col gap-6">
         {messages.length === 0 && (
           <PremiumEmpty
-            icon={SparklesIcon}
+            icon={<i className="ri-sparkling-line text-base" />}
             title="Ask Livebook about contract rules"
             description="Find playbook rules, contract language, fallback options, and escalation triggers without reading the source document."
             className="h-[calc(100vh-18rem)]"
@@ -311,7 +300,7 @@ export default function ChatbotDashboard() {
           >
             {message.role === "assistant" && (
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                <SparklesIcon className="size-4" />
+                <i className="ri-sparkling-line text-base" />
               </div>
             )}
             <div
@@ -353,9 +342,9 @@ export default function ChatbotDashboard() {
                     onClick={() => void copyAnswer(message)}
                   >
                     {copiedMessageId === message.id ? (
-                      <CheckIcon data-icon="inline-start" />
+                      <i className="ri-check-line text-base" data-icon="inline-start" />
                     ) : (
-                      <CopyIcon data-icon="inline-start" />
+                      <i className="ri-file-copy-line text-base" data-icon="inline-start" />
                     )}
                     {copiedMessageId === message.id ? "Copied" : "Copy"}
                   </Button>
@@ -366,7 +355,7 @@ export default function ChatbotDashboard() {
                       size="sm"
                       onClick={() => openPlaybookClause(message.clause_ref ?? "")}
                     >
-                      <BookOpenCheckIcon data-icon="inline-start" />
+                      <i className="ri-book-open-line text-base" data-icon="inline-start" />
                       Open clause
                     </Button>
                   )}
@@ -381,7 +370,7 @@ export default function ChatbotDashboard() {
                         )
                       }
                     >
-                      <ArrowUpRightIcon data-icon="inline-start" />
+                      <i className="ri-arrow-right-up-line text-base" data-icon="inline-start" />
                       Escalate
                     </Button>
                   )}
@@ -447,7 +436,7 @@ export default function ChatbotDashboard() {
                         size="sm"
                         disabled={escalationSubmitting}
                       >
-                        <AlarmClockIcon data-icon="inline-start" />
+                        <i className="ri-alarm-warning-line text-base" data-icon="inline-start" />
                         Notify lawyer
                       </Button>
                       <Button
@@ -478,7 +467,7 @@ export default function ChatbotDashboard() {
             </div>
             {message.role === "user" && (
               <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-                <UserRoundIcon className="size-4" />
+                <i className="ri-user-line text-base" />
               </div>
             )}
           </div>
@@ -508,7 +497,7 @@ export default function ChatbotDashboard() {
                 title="Upload playbook"
                 size="icon-sm"
               >
-                <PaperclipIcon />
+                <i className="ri-attachment-line text-base" />
               </InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
@@ -519,7 +508,7 @@ export default function ChatbotDashboard() {
             className="shrink-0"
             aria-label="Send message"
           >
-            {loading ? <i className="ri-loader-4-line animate-spin" /> : <SendIcon />}
+            {loading ? <i className="ri-loader-4-line animate-spin text-base" /> : <i className="ri-send-plane-line text-base" />}
           </Button>
         </form>
         <p className="mt-3 text-center text-xs text-muted-foreground">

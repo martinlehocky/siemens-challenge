@@ -1,16 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CheckIcon,
-  Clock3Icon,
-  InboxIcon,
-  MailCheckIcon,
-  RefreshCwIcon,
-  SaveIcon,
-  ShieldAlertIcon,
-  SparklesIcon,
-} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -350,7 +340,7 @@ export default function LawyerDashboard() {
               title="Refresh"
               aria-label="Refresh"
             >
-              <RefreshCwIcon />
+              <i className="ri-refresh-line text-base" />
             </Button>
           </div>
           {error && <Notice tone="danger" className="mt-3">{error}</Notice>}
@@ -361,7 +351,7 @@ export default function LawyerDashboard() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <InboxIcon className="size-4 text-siemens" />
+                <i className="ri-inbox-line text-base text-siemens" />
                 Email Insights
               </h3>
               <p className="mt-1 font-mono text-xs text-muted-foreground">{FORWARDING_ADDRESS}</p>
@@ -422,7 +412,7 @@ export default function LawyerDashboard() {
         {!selectedClause ? (
           <div className="flex h-full items-center justify-center p-8">
             <PremiumEmpty
-              icon={ShieldAlertIcon}
+              icon={<i className="ri-shield-alert-line text-base" />}
               title="Select a clause"
               description="Review source text, structured positions, negotiation history, and version records."
               className="max-w-xl"
@@ -436,7 +426,7 @@ export default function LawyerDashboard() {
               description={`Version ${selectedClause.meta?.version ?? 1} · ${formatLabel(selectedClause.meta?.review_status ?? "pending")}`}
               actions={
                 <Button type="button" onClick={approveClause}>
-                  <CheckIcon data-icon="inline-start" />
+                  <i className="ri-check-line text-base" data-icon="inline-start" />
                   Approve
                 </Button>
               }
@@ -455,7 +445,7 @@ export default function LawyerDashboard() {
                         size="sm"
                         onClick={saveDraft}
                       >
-                        <SaveIcon data-icon="inline-start" />
+                        <i className="ri-save-line text-base" data-icon="inline-start" />
                         Save
                       </Button>
                       <Button
@@ -544,7 +534,7 @@ export default function LawyerDashboard() {
                     <div className="flex items-start justify-between gap-4">
                       <div>
                         <h3 className="flex items-center gap-2 font-semibold text-sky-950">
-                          <SparklesIcon className="size-4" />
+                          <i className="ri-sparkling-line text-base" />
                           Evolve Suggestion
                         </h3>
                         <p className="mt-1 text-sm text-sky-900">
@@ -624,7 +614,7 @@ export default function LawyerDashboard() {
                   </div>
                   {filteredNegotiations.length === 0 ? (
                     <PremiumEmpty
-                      icon={Clock3Icon}
+                      icon={<i className="ri-time-line text-base" />}
                       title="No negotiation history yet"
                       description="Approved email or tabular insights will appear here."
                       className="mt-4 min-h-44"
@@ -756,7 +746,7 @@ function EmailInsightCard({
           disabled={busy || clauses.length === 0}
           className="flex-1"
         >
-          <MailCheckIcon data-icon="inline-start" />
+          <i className="ri-mail-check-line text-base" data-icon="inline-start" />
           {busy ? "Working" : "Approve"}
         </Button>
         <Button

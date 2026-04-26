@@ -1,13 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  CheckIcon,
-  ClipboardListIcon,
-  XIcon,
-} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -464,7 +457,7 @@ export default function ReviewPage() {
                 variant="outline"
                 onClick={() => setDetailOpen(false)}
               >
-                <ArrowLeftIcon data-icon="inline-start" />
+                <i className="ri-arrow-left-line text-base" data-icon="inline-start" />
                 Back to queue
               </Button>
               <Button
@@ -482,7 +475,7 @@ export default function ReviewPage() {
                 disabled={boundedActiveIndex >= items.length - 1}
               >
                 Next
-                <ArrowRightIcon data-icon="inline-end" />
+                <i className="ri-arrow-right-line text-base" data-icon="inline-end" />
               </Button>
             </div>
           )}
@@ -494,7 +487,7 @@ export default function ReviewPage() {
           <Notice tone="neutral">Loading review queue...</Notice>
         ) : items.length === 0 ? (
           <PremiumEmpty
-            icon={ClipboardListIcon}
+            icon={<i className="ri-clipboard-line text-base" />}
             title="No review items"
             description="No clauses or escalations are available for review."
           />
@@ -691,14 +684,14 @@ function EscalationReview({
             variant="outline"
             onClick={onDecline}
           >
-            <XIcon data-icon="inline-start" />
+            <i className="ri-close-line text-base" data-icon="inline-start" />
             Decline
           </Button>
           <Button
             type="button"
             onClick={onApprove}
           >
-            <CheckIcon data-icon="inline-start" />
+            <i className="ri-check-line text-base" data-icon="inline-start" />
             Approve
           </Button>
         </div>
@@ -815,14 +808,14 @@ function ClauseReview({
           variant="outline"
           onClick={onDecline}
         >
-          <XIcon data-icon="inline-start" />
+          <i className="ri-close-line text-base" data-icon="inline-start" />
           Decline
         </Button>
         <Button
           type="button"
           onClick={onApprove}
         >
-          <CheckIcon data-icon="inline-start" />
+          <i className="ri-check-line text-base" data-icon="inline-start" />
           Approve
         </Button>
       </div>

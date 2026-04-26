@@ -4,7 +4,7 @@ import * as React from "react"
 import { Checkbox as CheckboxPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
-import { CheckIcon } from "lucide-react"
+
 
 function Checkbox({
   className,
@@ -21,10 +21,9 @@ function Checkbox({
     >
       <CheckboxPrimitive.Indicator
         data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none [&>svg]:size-3.5"
+        className="grid place-content-center text-current transition-none [&>svg]:size-3.5 [&>i]:text-sm"
       >
-        <CheckIcon
-        />
+        <i className="ri-check-line text-sm" />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

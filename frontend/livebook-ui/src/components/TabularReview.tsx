@@ -1,13 +1,6 @@
 "use client";
 
 import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FileSearchIcon,
-  PlusIcon,
-  SearchIcon,
-  SparklesIcon,
-  XIcon,
-} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -432,9 +425,9 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                 aria-label="Upload files"
               >
                 {uploadState === "uploading" ? (
-                  <i className="ri-loader-4-line animate-spin" />
+                  <i className="ri-loader-4-line animate-spin text-base" />
                 ) : (
-                  <PlusIcon />
+                  <i className="ri-add-line text-base" />
                 )}
               </Button>
             </div>
@@ -470,7 +463,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
           <div className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-card px-6 py-3">
             <div className="grid min-w-[280px] flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(220px,1fr)_170px_170px]">
               <div className="relative">
-                <SearchIcon className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <i className="ri-search-line absolute left-3 top-1/2 text-base -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
@@ -519,7 +512,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                 disabled={!activeSession || rows.length === 0 || Boolean(activeSession.applied_at)}
                 className="max-w-full shrink-0"
               >
-                <SparklesIcon data-icon="inline-start" />
+                <i className="ri-sparkling-line text-base" data-icon="inline-start" />
                 {activeSession?.applied_at ? "Insights Applied" : "Generate Suggestions"}
               </Button>
             ) : null}
@@ -529,7 +522,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
             {filteredRows.length === 0 ? (
               <div className="flex h-full items-center justify-center p-8">
                 <PremiumEmpty
-                  icon={FileSearchIcon}
+                  icon={<i className="ri-file-search-line text-base" />}
                   title="No tabular review rows yet"
                   description="Upload negotiated contracts to compare them against the current playbook."
                 />
@@ -624,7 +617,7 @@ export default function TabularReview({ userRole }: TabularReviewProps) {
                   title="Close details"
                   aria-label="Close details"
                 >
-                  <XIcon />
+                  <i className="ri-close-line text-base" />
                 </Button>
               </div>
 

@@ -1,14 +1,5 @@
 "use client";
 
-import {
-  ArrowRightIcon,
-  BookOpenCheckIcon,
-  BriefcaseBusinessIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-  ScaleIcon,
-} from "lucide-react";
-
 import { useAuth } from "../app/context/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,7 +16,7 @@ export default function SignInView() {
           <div>
             <div className="mb-8 flex items-center gap-3">
               <div className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <BookOpenCheckIcon className="size-5" />
+                <i className="ri-book-open-line text-xl" />
               </div>
               <div>
                 <p className="text-xl font-semibold tracking-tight">Livebook</p>
@@ -45,17 +36,17 @@ export default function SignInView() {
 
           <div className="mt-10 grid gap-3 sm:grid-cols-3">
             <div className="rounded-lg border bg-muted/40 p-4">
-              <SparklesIcon className="mb-3 size-4 text-siemens" />
+              <i className="ri-sparkling-line mb-3 text-base text-siemens" />
               <p className="text-sm font-semibold">Talk</p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">Plain answers with clause citations.</p>
             </div>
             <div className="rounded-lg border bg-muted/40 p-4">
-              <ShieldCheckIcon className="mb-3 size-4 text-siemens" />
+              <i className="ri-shield-check-line mb-3 text-base text-siemens" />
               <p className="text-sm font-semibold">Control</p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">No playbook change without approval.</p>
             </div>
             <div className="rounded-lg border bg-muted/40 p-4">
-              <ScaleIcon className="mb-3 size-4 text-siemens" />
+              <i className="ri-scales-line mb-3 text-base text-siemens" />
               <p className="text-sm font-semibold">Evolve</p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">Patterns become reviewed suggestions.</p>
             </div>
@@ -75,7 +66,7 @@ export default function SignInView() {
               onClick={() => signIn("business")}
             >
               <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                <BriefcaseBusinessIcon />
+                <i className="ri-briefcase-line text-xl" />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-base font-semibold text-foreground">Business User</span>
@@ -83,7 +74,7 @@ export default function SignInView() {
                   Ask the playbook and share sourced answers.
                 </span>
               </span>
-              <ArrowRightIcon data-icon="inline-end" />
+              <i className="ri-arrow-right-line text-base" data-icon="inline-end" />
             </Button>
 
             <Button
@@ -93,7 +84,7 @@ export default function SignInView() {
               onClick={() => signIn("lawyer")}
             >
               <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <ScaleIcon />
+                <i className="ri-scales-line text-xl" />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-base font-semibold text-foreground">Legal Counsel</span>
@@ -101,7 +92,7 @@ export default function SignInView() {
                   Approve changes and maintain clause rules.
                 </span>
               </span>
-              <ArrowRightIcon data-icon="inline-end" />
+              <i className="ri-arrow-right-line text-base" data-icon="inline-end" />
             </Button>
 
             <Separator className="my-3" />

@@ -1,13 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  CheckCircle2Icon,
-  FileTextIcon,
-  Loader2Icon,
-  UploadCloudIcon,
-  XIcon,
-} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -196,7 +189,7 @@ export default function PlaybookUploadModal({
         setPlaybooks(list);
         setTargetPlaybookId((current) => current || list[0]?.id || "");
       } catch {
-        if (!cancelled) setPlaybooks([]);
+        if (cancelled) setPlaybooks([]);
       }
     }
     void loadPlaybooks();
@@ -351,7 +344,7 @@ export default function PlaybookUploadModal({
         {uploadState === "success" ? (
           <div className="flex flex-col items-center px-8 py-12 text-center">
             <div className="mb-4 flex size-12 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-              <CheckCircle2Icon className="size-6" />
+              <i className="ri-checkbox-circle-line text-xl" />
             </div>
             <DialogTitle className="text-xl">
               {uploadMode === "update" ? "Playbook Updated" : "Playbook Created"}
@@ -378,7 +371,7 @@ export default function PlaybookUploadModal({
                   onClick={onClose}
                   aria-label="Close"
                 >
-                  <XIcon />
+                  <i className="ri-close-line text-base" />
                 </Button>
               </div>
             </DialogHeader>
@@ -509,7 +502,7 @@ export default function PlaybookUploadModal({
 
                     {uploadState === "uploading" ? (
                       <div className="flex flex-col items-center">
-                        <Loader2Icon className="mb-3 size-8 animate-spin text-siemens" />
+                        <i className="ri-loader-4-line mb-3 text-2xl animate-spin text-siemens" />
                         <p className="text-sm font-medium text-foreground/80">
                           Uploading and processing...
                         </p>
@@ -520,7 +513,7 @@ export default function PlaybookUploadModal({
                     ) : (
                       <>
                         <div className="mb-3 inline-flex size-11 items-center justify-center rounded-lg bg-siemens-pale text-siemens">
-                          <UploadCloudIcon className="size-5" />
+                          <i className="ri-upload-cloud-2-line text-lg" />
                         </div>
                         <p className="text-sm font-semibold text-foreground">
                           Drop source files here
@@ -544,7 +537,7 @@ export default function PlaybookUploadModal({
                             key={`${file.name}-${file.size}`}
                             tone="neutral"
                           >
-                            <FileTextIcon data-icon="inline-start" />
+                            <i className="ri-file-text-line text-base" data-icon="inline-start" />
                             {file.name}
                           </StatusBadge>
                         ))}
@@ -620,7 +613,7 @@ export default function PlaybookUploadModal({
                 disabled={uploadState === "uploading" || isConfirming}
               >
                 {(uploadState === "uploading" || isConfirming) && (
-                  <Loader2Icon data-icon="inline-start" className="animate-spin" />
+                  <i className="ri-loader-4-line text-base animate-spin" data-icon="inline-start" />
                 )}
                 {draft
                   ? isConfirming

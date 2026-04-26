@@ -1,13 +1,4 @@
 import type React from "react";
-import type { LucideIcon } from "lucide-react";
-import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  CircleIcon,
-  Clock3Icon,
-  FileTextIcon,
-  SparklesIcon,
-} from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -122,14 +113,14 @@ export function PageHeader({
 export function MetricTile({
   label,
   value,
-  icon: Icon,
+  icon,
   tone = "neutral",
   detail,
   className,
 }: {
   label: string;
   value: React.ReactNode;
-  icon?: LucideIcon;
+  icon?: React.ReactNode;
   tone?: StatusTone;
   detail?: React.ReactNode;
   className?: string;
@@ -142,9 +133,9 @@ export function MetricTile({
           <p className="mt-1 text-2xl font-semibold tracking-tight text-foreground">{value}</p>
           {detail ? <p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p> : null}
         </div>
-        {Icon ? (
+        {icon ? (
           <div className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted", statusIconClasses[tone])}>
-            <Icon className="size-4" />
+            {icon}
           </div>
         ) : null}
       </CardContent>
@@ -186,19 +177,19 @@ export function Panel({
 export function PremiumEmpty({
   title,
   description,
-  icon: Icon = FileTextIcon,
+  icon,
   className,
 }: {
   title: string;
   description: string;
-  icon?: LucideIcon;
+  icon?: React.ReactNode;
   className?: string;
 }) {
   return (
     <Empty className={cn("min-h-64 border border-dashed border-border/80 bg-card", className)}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <Icon />
+          {icon}
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>
@@ -218,20 +209,20 @@ export function Notice({
   tone?: StatusTone;
   className?: string;
 }) {
-  const Icon =
+  const iconClass =
     tone === "danger"
-      ? AlertCircleIcon
+      ? "ri-error-warning-line"
       : tone === "success"
-        ? CheckCircle2Icon
+        ? "ri-checkbox-circle-line"
         : tone === "warning"
-          ? Clock3Icon
+          ? "ri-time-line"
           : tone === "accent"
-            ? SparklesIcon
-            : CircleIcon;
+            ? "ri-sparkling-line"
+            : "ri-checkbox-blank-circle-line";
 
   return (
     <Alert className={cn("border", toneClasses[tone], className)}>
-      <Icon className={cn("size-4", statusIconClasses[tone])} />
+      <i className={cn("text-base", iconClass, statusIconClasses[tone])} />
       {title ? <AlertTitle>{title}</AlertTitle> : null}
       <AlertDescription>{children}</AlertDescription>
     </Alert>

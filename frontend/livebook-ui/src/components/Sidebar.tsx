@@ -1,18 +1,5 @@
 "use client";
 
-import {
-  BookOpenCheckIcon,
-  BriefcaseBusinessIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  HistoryIcon,
-  LogOutIcon,
-  MessageSquareTextIcon,
-  ScaleIcon,
-  Table2Icon,
-  WorkflowIcon,
-  GitBranchIcon,
-} from "lucide-react";
 import { useState } from "react";
 
 import { useAuth } from "../app/context/AuthContext";
@@ -23,16 +10,16 @@ import { StatusBadge } from "@/components/premium";
 import { cn } from "@/lib/utils";
 
 const baseNavItems = [
-  { icon: MessageSquareTextIcon, label: "Current Chat", view: "chat" as const },
-  { icon: HistoryIcon, label: "Past Queries", view: "history" as const },
-  { icon: BookOpenCheckIcon, label: "Playbook Rules", view: "playbook" as const },
-  { icon: GitBranchIcon, label: "Version History", view: "versionHistory" as const },
-  { icon: Table2Icon, label: "Tabular Review", view: "tabularReview" as const },
+  { iconClass: "ri-message-3-line", label: "Current Chat", view: "chat" as const },
+  { iconClass: "ri-history-line", label: "Past Queries", view: "history" as const },
+  { iconClass: "ri-book-open-line", label: "Playbook Rules", view: "playbook" as const },
+  { iconClass: "ri-git-branch-line", label: "Version History", view: "versionHistory" as const },
+  { iconClass: "ri-table-line", label: "Tabular Review", view: "tabularReview" as const },
 ];
 
 const lawyerNavItems = [
   ...baseNavItems,
-  { icon: WorkflowIcon, label: "Review Queue", view: "review" as const },
+  { iconClass: "ri-flow-chart", label: "Review Queue", view: "review" as const },
 ];
 
 export default function Sidebar() {
@@ -41,7 +28,7 @@ export default function Sidebar() {
 
   const navItems = userRole === "lawyer" ? lawyerNavItems : baseNavItems;
   const roleLabel = userRole === "business" ? "Business User" : "Legal Counsel";
-  const RoleIcon = userRole === "business" ? BriefcaseBusinessIcon : ScaleIcon;
+  const roleIconClass = userRole === "business" ? "ri-briefcase-line" : "ri-scales-line";
   const toggleLabel = isCollapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
@@ -56,7 +43,7 @@ export default function Sidebar() {
         <div className={cn("flex items-center gap-3", isCollapsed ? "justify-center" : "justify-between")}>
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <BookOpenCheckIcon className="size-5" />
+              <i className="ri-book-open-line text-lg" />
             </div>
             <div className={cn("min-w-0 max-sm:sr-only", isCollapsed && "sr-only")}>
               <h1 className="truncate text-xl font-semibold tracking-tight">Livebook</h1>
@@ -73,7 +60,7 @@ export default function Sidebar() {
             title={toggleLabel}
             className={cn("max-sm:hidden", isCollapsed && "hidden")}
           >
-            <ChevronLeftIcon />
+            <i className="ri-arrow-left-s-line text-base" />
           </Button>
         </div>
         {isCollapsed ? (
@@ -87,7 +74,7 @@ export default function Sidebar() {
             title={toggleLabel}
             className="mt-3 w-full"
           >
-            <ChevronRightIcon />
+            <i className="ri-arrow-right-s-line text-base" />
           </Button>
         ) : null}
       </div>
@@ -95,7 +82,6 @@ export default function Sidebar() {
       <nav className="flex-1 px-3 py-4">
         <div className="flex flex-col gap-1">
           {navItems.map((item) => {
-            const Icon = item.icon;
             const active = currentView === item.view;
             const button = (
               <Button
@@ -111,7 +97,7 @@ export default function Sidebar() {
                   "max-sm:w-full max-sm:justify-center max-sm:px-0"
                 )}
               >
-                <Icon data-icon="inline-start" />
+                <i className={cn("text-base", item.iconClass)} data-icon="inline-start" />
                 <span className={cn("truncate", isCollapsed && "sr-only", "max-sm:sr-only")}>{item.label}</span>
               </Button>
             );
@@ -132,7 +118,7 @@ export default function Sidebar() {
         <Separator className="mb-4" />
         <div className={cn("mb-3 flex items-center gap-3 rounded-lg border bg-card p-3", isCollapsed && "justify-center p-2", "max-sm:justify-center max-sm:p-2")}>
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-            <RoleIcon className="size-4" />
+            <i className={cn("text-base", roleIconClass)} />
           </div>
           <div className={cn("min-w-0 flex-1", isCollapsed && "sr-only", "max-sm:sr-only")}>
             <p className="truncate text-sm font-medium">{roleLabel}</p>
@@ -151,7 +137,7 @@ export default function Sidebar() {
             "max-sm:w-full max-sm:justify-center max-sm:px-0"
           )}
         >
-          <LogOutIcon data-icon="inline-start" />
+          <i className="ri-logout-box-line text-base" data-icon="inline-start" />
           <span className={cn("truncate", isCollapsed && "sr-only", "max-sm:sr-only")}>Sign Out</span>
         </Button>
       </div>

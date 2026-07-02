@@ -1,0 +1,47 @@
+- generic [ref=e1]:
+  - main [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]:
+        - generic [ref=e5]:
+          - generic [ref=e6]:
+            - generic [ref=e8]: 
+            - generic [ref=e9]:
+              - paragraph [ref=e10]: Livebook
+              - paragraph [ref=e11]: Siemens Legal Operations
+          - generic [ref=e12]: Living playbook engine
+          - heading "Legal guidance that stays current, cited, and controlled." [level=1] [ref=e13]
+          - paragraph [ref=e14]: Ask playbook questions in plain language, review clause intelligence, and keep negotiation knowledge under lawyer approval.
+        - generic [ref=e15]:
+          - generic [ref=e16]:
+            - generic [ref=e17]: 
+            - paragraph [ref=e18]: Talk
+            - paragraph [ref=e19]: Plain answers with clause citations.
+          - generic [ref=e20]:
+            - generic [ref=e21]: 
+            - paragraph [ref=e22]: Control
+            - paragraph [ref=e23]: No playbook change without approval.
+          - generic [ref=e24]:
+            - generic [ref=e25]: 
+            - paragraph [ref=e26]: Evolve
+            - paragraph [ref=e27]: Patterns become reviewed suggestions.
+      - generic [ref=e28]:
+        - generic [ref=e29]:
+          - generic [ref=e30]: Choose workspace
+          - generic [ref=e31]: Select how you want to use Livebook.
+        - generic [ref=e32]:
+          - button " Business User Ask the playbook and share sourced answers. " [active] [ref=e33]:
+            - generic [ref=e34]:
+              - generic: 
+            - generic [ref=e35]:
+              - generic [ref=e36]: Business User
+              - generic [ref=e37]: Ask the playbook and share sourced answers.
+            - generic: 
+          - button " Legal Counsel Approve changes and maintain clause rules. " [ref=e38]:
+            - generic [ref=e39]:
+              - generic: 
+            - generic [ref=e40]:
+              - generic [ref=e41]: Legal Counsel
+              - generic [ref=e42]: Approve changes and maintain clause rules.
+            - generic: 
+          - paragraph [ref=e43]: Siemens internal tool. Authorized personnel only.
+  - region "Notifications alt+T"

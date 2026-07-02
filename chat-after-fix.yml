@@ -1,0 +1,72 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e45]:
+    - complementary [ref=e46]:
+      - generic [ref=e48]:
+        - generic [ref=e49]:
+          - generic [ref=e51]: 
+          - generic [ref=e52]:
+            - heading "Livebook" [level=1] [ref=e53]
+            - paragraph [ref=e54]: Siemens Legal
+        - button "Collapse sidebar" [expanded] [ref=e55]:
+          - generic: 
+      - navigation [ref=e56]:
+        - generic [ref=e57]:
+          - button " Current Chat" [ref=e58]:
+            - generic: 
+            - generic [ref=e59]: Current Chat
+          - button " Past Queries" [ref=e60]:
+            - generic: 
+            - generic [ref=e61]: Past Queries
+          - button " Playbook Rules" [ref=e62]:
+            - generic: 
+            - generic [ref=e63]: Playbook Rules
+          - button " Version History" [ref=e64]:
+            - generic: 
+            - generic [ref=e65]: Version History
+          - button " Tabular Review" [ref=e66]:
+            - generic: 
+            - generic [ref=e67]: Tabular Review
+      - generic [ref=e68]:
+        - generic [ref=e69]:
+          - generic [ref=e71]: 
+          - generic [ref=e72]:
+            - paragraph [ref=e73]: Business User
+            - paragraph [ref=e74]: Siemens AG
+          - generic [ref=e75]: Live
+        - button " Sign Out" [ref=e76]:
+          - generic: 
+          - generic [ref=e77]: Sign Out
+    - main [ref=e78]:
+      - generic [ref=e79]:
+        - generic [ref=e81]:
+          - generic [ref=e82]:
+            - paragraph [ref=e83]: Business guidance
+            - heading "Livebook Chat" [level=1] [ref=e84]
+            - paragraph [ref=e85]: Ask about contract rules, clauses, escalation triggers, and approved playbook positions.
+          - generic [ref=e87]: AI Online
+        - generic [ref=e89]:
+          - generic [ref=e91]:
+            - generic [ref=e92]:
+              - generic: 
+            - generic [ref=e93]: Ask Livebook about contract rules
+            - generic [ref=e94]: Find playbook rules, contract language, fallback options, and escalation triggers without reading the source document.
+          - generic [ref=e95]:
+            - generic [ref=e97]: 
+            - generic [ref=e98]:
+              - generic [ref=e99]: Hello! I'm Livebook, your legal playbook assistant. Ask me anything about contract rules, clauses, and playbook positions.
+              - button " Copy" [ref=e101]:
+                - generic: 
+                - text: Copy
+              - generic [ref=e102]: 10:04 AM
+        - generic [ref=e103]:
+          - generic [ref=e104]:
+            - group [ref=e105]:
+              - textbox "Ask about liability limits, indemnification, termination clauses..." [ref=e106]
+              - group [ref=e107]:
+                - button "Upload playbook" [ref=e108]:
+                  - generic: 
+            - button "Send message" [disabled]:
+              - generic: 
+          - paragraph [ref=e109]: Livebook may produce inaccurate information. Always verify critical legal decisions with Legal Counsel.
+  - region "Notifications alt+T"
+  - alert [ref=e44]

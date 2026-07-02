@@ -26,6 +26,7 @@ interface Message {
   escalation_required?: boolean;
   next_action?: string;
   query_id?: string;
+  isError?: boolean;
 }
 
 interface QuestionAnswer {
@@ -43,9 +44,21 @@ interface EscalationFormState {
   reason: string;
 }
 
+type ConnectionStatus = "online" | "offline" | "error";
+
+const WELCOME_MESSAGE: Message = {
+  id: "welcome",
+  role: "assistant",
+  content: "Hello! I'm Livebook, your legal playbook assistant. Ask me anything about contract rules, clauses, and playbook positions.",
+  timestamp: new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  }),
+};
+
 export default function ChatbotDashboard() {
   const { openPlaybookClause, userRole } = useAuth();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
@@ -58,6 +71,7 @@ export default function ChatbotDashboard() {
   const [escalationStatus, setEscalationStatus] = useState<Record<string, string>>({});
   const [escalationSubmitting, setEscalationSubmitting] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("online");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef(`chat-${Date.now()}`);
 
@@ -84,6 +98,7 @@ export default function ChatbotDashboard() {
       try {
         const parsed = decodeSharePayload<QuestionAnswer>(shared);
         setMessages([
+          WELCOME_MESSAGE,
           {
             id: "shared",
             role: "assistant",
@@ -101,6 +116,22 @@ export default function ChatbotDashboard() {
     }, 0);
     return () => window.clearTimeout(timeout);
   }, []);
+
+  const getFriendlyError = (status: number, rawMessage: string): string => {
+    if (status === 409) {
+      return "No approved playbook clauses are available yet. A Legal Counsel needs to review and approve playbook items before I can answer questions.";
+    }
+    if (status === 502) {
+      return "The AI service is temporarily unavailable. Please try again in a moment.";
+    }
+    if (status === 500) {
+      return "Something went wrong on the server. Please try again later.";
+    }
+    if (status === 0 || rawMessage.includes("fetch") || rawMessage.includes("network")) {
+      return "Unable to reach the server. Please check your connection and try again.";
+    }
+    return rawMessage || "An unexpected error occurred. Please try again.";
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,6 +151,7 @@ export default function ChatbotDashboard() {
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setLoading(true);
+    setConnectionStatus("online");
 
     try {
       const response = await fetch("/api/backend/question", {
@@ -129,16 +161,22 @@ export default function ChatbotDashboard() {
           q: userMessage.content,
           session_id: sessionIdRef.current,
           created_by: currentActor,
-          history: priorMessages.map((message) => ({
-            role: message.role,
-            content: message.content,
-          })),
+          history: priorMessages
+            .filter((m) => !m.isError && m.id !== "welcome")
+            .map((message) => ({
+              role: message.role,
+              content: message.content,
+            })),
         }),
       });
       if (!response.ok) {
-        throw new Error(await response.text());
+        const rawError = await response.text();
+        const friendlyError = getFriendlyError(response.status, rawError);
+        setConnectionStatus(response.status >= 500 ? "error" : "offline");
+        throw new Error(friendlyError);
       }
       const answer = (await response.json()) as QuestionAnswer;
+      setConnectionStatus("online");
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
@@ -155,16 +193,17 @@ export default function ChatbotDashboard() {
       };
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content: err instanceof Error ? err.message : String(err),
+        content: errorMessage,
         timestamp: new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
         }),
-        escalation_required: true,
-        next_action: "Ask Legal Counsel before relying on this answer.",
+        isError: true,
+        next_action: "Please try again or contact support if the issue persists.",
       };
       setMessages((prev) => [...prev, assistantMessage]);
     } finally {
@@ -272,19 +311,27 @@ export default function ChatbotDashboard() {
     }
   };
 
+  const statusBadgeConfig = {
+    online: { tone: "success" as const, label: "AI Online" },
+    offline: { tone: "warning" as const, label: "AI Offline" },
+    error: { tone: "danger" as const, label: "AI Error" },
+  };
+
+  const currentBadge = statusBadgeConfig[connectionStatus];
+
   return (
     <div className="flex h-screen flex-col bg-background">
       <PageHeader
         eyebrow="Business guidance"
         title="Livebook Chat"
         description="Ask about contract rules, clauses, escalation triggers, and approved playbook positions."
-        actions={<StatusBadge tone="success">AI Online</StatusBadge>}
+        actions={<StatusBadge tone={currentBadge.tone}>{currentBadge.label}</StatusBadge>}
       />
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto flex max-w-5xl flex-col gap-6">
-        {messages.length === 0 && (
+        {messages.length === 1 && messages[0].id === "welcome" && (
           <PremiumEmpty
             icon={<i className="ri-sparkling-line text-base" />}
             title="Ask Livebook about contract rules"
@@ -299,8 +346,11 @@ export default function ChatbotDashboard() {
             className={cn("flex gap-4", message.role === "user" ? "justify-end" : "justify-start")}
           >
             {message.role === "assistant" && (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-                <i className="ri-sparkling-line text-base" />
+              <div className={cn(
+                "flex size-9 shrink-0 items-center justify-center rounded-xl",
+                message.isError ? "bg-destructive text-destructive-foreground" : "bg-accent text-accent-foreground"
+              )}>
+                <i className={cn("text-base", message.isError ? "ri-error-warning-line" : "ri-sparkling-line")} />
               </div>
             )}
             <div
@@ -308,12 +358,19 @@ export default function ChatbotDashboard() {
                 "max-w-3xl rounded-2xl px-5 py-4 text-sm leading-relaxed shadow-sm",
                 message.role === "user"
                   ? "rounded-br-md bg-primary text-primary-foreground"
+                  : message.isError
+                  ? "rounded-bl-md border border-destructive/30 bg-destructive/5 text-card-foreground"
                   : "rounded-bl-md border bg-card text-card-foreground"
               )}
             >
-              {message.role === "assistant" && message.escalation_required && (
+              {message.role === "assistant" && message.escalation_required && !message.isError && (
                 <Notice tone="danger" title="Escalation required" className="mb-3">
                   Senior legal review is required before this position is accepted.
+                </Notice>
+              )}
+              {message.role === "assistant" && message.isError && (
+                <Notice tone="danger" title="Connection issue" className="mb-3">
+                  {"I couldn't get a response right now."}
                 </Notice>
               )}
               <div className="whitespace-pre-wrap">
@@ -327,28 +384,30 @@ export default function ChatbotDashboard() {
                   )
                 )}
               </div>
-              {message.role === "assistant" && (
+              {message.role === "assistant" && message.id !== "welcome" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {message.clause_ref && (
                     <StatusBadge tone="neutral">{message.clause_ref}</StatusBadge>
                   )}
                   {message.next_action && (
-                    <Notice tone="accent" className="w-full">{message.next_action}</Notice>
+                    <Notice tone={message.isError ? "danger" : "accent"} className="w-full">{message.next_action}</Notice>
                   )}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void copyAnswer(message)}
-                  >
-                    {copiedMessageId === message.id ? (
-                      <i className="ri-check-line text-base" data-icon="inline-start" />
-                    ) : (
-                      <i className="ri-file-copy-line text-base" data-icon="inline-start" />
-                    )}
-                    {copiedMessageId === message.id ? "Copied" : "Copy"}
-                  </Button>
-                  {message.clause_ref && message.position_used !== "clarification" && (
+                  {!message.isError && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void copyAnswer(message)}
+                    >
+                      {copiedMessageId === message.id ? (
+                        <i className="ri-check-line text-base" data-icon="inline-start" />
+                      ) : (
+                        <i className="ri-file-copy-line text-base" data-icon="inline-start" />
+                      )}
+                      {copiedMessageId === message.id ? "Copied" : "Copy"}
+                    </Button>
+                  )}
+                  {message.clause_ref && message.position_used !== "clarification" && !message.isError && (
                     <Button
                       type="button"
                       variant="outline"
@@ -359,7 +418,7 @@ export default function ChatbotDashboard() {
                       Open clause
                     </Button>
                   )}
-                  {message.escalation_required && (
+                  {message.escalation_required && !message.isError && (
                     <Button
                       type="button"
                       variant="destructive"

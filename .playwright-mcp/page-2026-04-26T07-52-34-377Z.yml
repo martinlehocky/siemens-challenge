@@ -1,0 +1,83 @@
+- generic [ref=e1]:
+  - generic [ref=e45]:
+    - complementary [ref=e46]:
+      - generic [ref=e48]:
+        - generic [ref=e49]:
+          - generic [ref=e51]: 
+          - generic [ref=e52]:
+            - heading "Livebook" [level=1] [ref=e53]
+            - paragraph [ref=e54]: Siemens Legal
+        - button "Collapse sidebar" [expanded] [ref=e55]:
+          - generic: 
+      - navigation [ref=e56]:
+        - generic [ref=e57]:
+          - button " Current Chat" [ref=e58]:
+            - generic: 
+            - generic [ref=e59]: Current Chat
+          - button " Past Queries" [ref=e60]:
+            - generic: 
+            - generic [ref=e61]: Past Queries
+          - button " Playbook Rules" [ref=e62]:
+            - generic: 
+            - generic [ref=e63]: Playbook Rules
+          - button " Version History" [ref=e64]:
+            - generic: 
+            - generic [ref=e65]: Version History
+          - button " Tabular Review" [ref=e66]:
+            - generic: 
+            - generic [ref=e67]: Tabular Review
+      - generic [ref=e68]:
+        - generic [ref=e69]:
+          - generic [ref=e71]: 
+          - generic [ref=e72]:
+            - paragraph [ref=e73]: Business User
+            - paragraph [ref=e74]: Siemens AG
+          - generic [ref=e75]: Live
+        - button " Sign Out" [ref=e76]:
+          - generic: 
+          - generic [ref=e77]: Sign Out
+    - main [ref=e78]:
+      - generic [ref=e79]:
+        - generic [ref=e81]:
+          - generic [ref=e82]:
+            - paragraph [ref=e83]: Business guidance
+            - heading "Livebook Chat" [level=1] [ref=e84]
+            - paragraph [ref=e85]: Ask about contract rules, clauses, escalation triggers, and approved playbook positions.
+          - generic [ref=e87]: AI Online
+        - generic [ref=e89]:
+          - generic [ref=e102]:
+            - generic [ref=e103]:
+              - generic [ref=e104]: What is the liability limit?
+              - generic [ref=e105]: 09:52 AM
+            - generic [ref=e107]: 
+          - generic [ref=e108]:
+            - generic [ref=e110]: 
+            - generic [ref=e111]:
+              - alert [ref=e112]:
+                - generic [ref=e113]: 
+                - generic [ref=e114]: Escalation required
+                - generic [ref=e115]: Senior legal review is required before this position is accepted.
+              - generic [ref=e116]: Internal Server Error
+              - generic [ref=e117]:
+                - alert [ref=e118]:
+                  - generic [ref=e119]: 
+                  - generic [ref=e120]: Ask Legal Counsel before relying on this answer.
+                - button " Copy" [ref=e121]:
+                  - generic: 
+                  - text: Copy
+                - button " Escalate" [ref=e122]:
+                  - generic: 
+                  - text: Escalate
+              - generic [ref=e123]: 09:52 AM
+        - generic [ref=e95]:
+          - generic [ref=e96]:
+            - group [ref=e97]:
+              - textbox "Ask about liability limits, indemnification, termination clauses..." [active] [ref=e98]
+              - group [ref=e99]:
+                - button "Upload playbook" [ref=e100]:
+                  - generic: 
+            - button "Send message" [disabled]:
+              - generic: 
+          - paragraph [ref=e101]: Livebook may produce inaccurate information. Always verify critical legal decisions with Legal Counsel.
+  - region "Notifications alt+T"
+  - alert [ref=e44]
